@@ -196,30 +196,33 @@ func get_mask_frame*(canvas: Canvas, layer: Layer, timeline_pos: TimelinePos): O
 func get_tile_data*[T](frame: T, row_size:int, tile_index: VectorI): MaskPixelArray =
     frame.data[get_linear_index(row_size, tile_index)]
 
-template group_layers_iter_template(next_layer: untyped): untyped {.dirty.} =
+iterator group_layers_iter(canvas: Canvas, layer_id: Option[LayerId],
+    next_layer_getter: type(get_next_layer)): auto =
     var layer_id = layer_id
     while true:
         case canvas.get(layer_id)
         of Some(layer):
             yield layer
-            layer_id = layer.next_layer
+            layer_id = next_layer_getter(layer)
         else:
             break
 
-iterator group_layers_iter*(canvas: Canvas, layer_id: Option[LayerId]): auto =
+iterator composite_order_group_layers_iter*(canvas: Canvas, layer_id: Option[LayerId]): auto =
     ## Iterate children of this group in composite order.
-    group_layers_iter_template(next_layer)
-
-iterator reverse_group_layers_iter*(canvas: Canvas, layer_id: Option[LayerId]): auto =
-    ## Iterate children of this group in list view order (reverse composite order).
-    group_layers_iter_template(prev_layer)
-
-iterator reverse_group_layers_iter*(canvas: Canvas, group: GroupObj): auto =
-    for layer in reverse_group_layers_iter(canvas, group.last_layer):
+    for layer in group_layers_iter(canvas, layer_id, get_next_layer):
         yield layer
 
-iterator reverse_group_layers_iter*(canvas: Canvas): auto =
-    for layer in reverse_group_layers_iter(canvas, canvas.last_layer):
+iterator view_order_group_layers_iter*(canvas: Canvas, layer_id: Option[LayerId]): auto =
+    ## Iterate children of this group in list view order (reverse composite order).
+    for layer in group_layers_iter(canvas, layer_id, get_prev_layer):
+        yield layer
+
+iterator view_order_group_layers_iter*(canvas: Canvas, group: GroupObj): auto =
+    for layer in view_order_group_layers_iter(canvas, group.last_layer):
+        yield layer
+
+iterator view_order_group_layers_iter*(canvas: Canvas): auto =
+    for layer in view_order_group_layers_iter(canvas, canvas.last_layer):
         yield layer
 
 iterator layers_iter_template(canvas: Canvas, layer_id: Option[LayerId],
@@ -239,18 +242,18 @@ iterator layers_iter_template(canvas: Canvas, layer_id: Option[LayerId],
         of None:
             break
 
-iterator layers_iter*(canvas: Canvas): auto =
+iterator composite_order_layers_iter*(canvas: Canvas): auto =
     ## Iterate all layers in composite order.
     for layer in layers_iter_template(canvas, canvas.first_layer, get_first_layer, get_next_layer):
         yield layer
 
-iterator reverse_layers_iter*(canvas: Canvas): auto =
+iterator view_order_layers_iter*(canvas: Canvas): auto =
     ## Iterate all layers in list view order (reverse composite order).
     for layer in layers_iter_template(canvas, canvas.last_layer, get_last_layer, get_prev_layer):
         yield layer
 
 func get_referenced_layers(canvas: Canvas): Set[LayerId] =
-    for layer in layers_iter(canvas):
+    for layer in composite_order_layers_iter(canvas):
         result = result.incl(layer.id)
 
 func get_referenced_frames(canvas: Canvas): Set[FrameId] =
@@ -549,6 +552,23 @@ func single_select_layer*(canvas: Canvas, layer_id: LayerId): Canvas =
 
 func range_select_layer*(canvas: Canvas, layer_id: LayerId): Canvas =
     result = canvas
+    case result.selected_layer
+    of Some(selected_layer_id):
+        if selected_layer_id == layer_id:
+            result.multi_selected_layers = parazoa.toSet([layer_id])
+        else:
+            result.multi_selected_layers = parazoa.toSet([selected_layer_id, layer_id])
+            var collecting = false
+            for other_layer in view_order_layers_iter(canvas):
+                if other_layer.id == selected_layer_id or other_layer.id == layer_id:
+                    collecting = not collecting
+                    if collecting == false:
+                        break
+                if collecting:
+                    result.multi_selected_layers = result.multi_selected_layers.incl(other_layer.id)
+    of None:
+        result.selected_layer = some(layer_id)
+        result.multi_selected_layers = parazoa.toSet([layer_id])
 
 func next_nearest_selection(canvas: Canvas, layer_id: LayerId): Option[LayerId] =
     if canvas.multi_selected_layers.len <= 1:

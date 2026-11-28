@@ -682,7 +682,7 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId) =
     of Group(group):
         if group.open:
             igIndent(indent)
-            for layer in reverse_group_layers_iter(canvas, group):
+            for layer in view_order_group_layers_iter(canvas, group):
                 draw_layer_item(app, project, layer.id)
             igUnIndent(indent)
     else: discard
@@ -810,7 +810,7 @@ proc draw_layers_list(app: App) =
                 let project = app.active_project
                 if not project.isNil:
                     let canvas = project.get_current_canvas()
-                    for layer in reverse_group_layers_iter(canvas):
+                    for layer in view_order_group_layers_iter(canvas):
                         draw_layer_item(app, project, layer.id)
                 igEndChild()
         igEnd()
