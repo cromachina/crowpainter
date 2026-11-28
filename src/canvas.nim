@@ -7,6 +7,7 @@ import std/sugar
 import std/tables
 import std/strformat
 import std/strutils
+import std/sequtils
 
 import util
 import option
@@ -384,7 +385,7 @@ func insert_new_to_selected_layer*(canvas: Canvas, inserting_layer: Layer): Canv
     result.selected_layer = some(inserting_layer.id)
     result.multi_selected_layers = parazoa.toSet([inserting_layer.id])
 
-func unlink_layer*(canvas: Canvas, target_layer_id: LayerId): Canvas =
+func unlink_layer(canvas: Canvas, target_layer_id: LayerId): Canvas =
     # Removes the linkage of a layer from other layers.
     result = canvas
     var layer = result.get(target_layer_id)
@@ -422,7 +423,7 @@ func unlink_layer*(canvas: Canvas, target_layer_id: LayerId): Canvas =
         of None:
             result.first_layer = layer.next_layer
 
-func find_selected_ancenstor*(canvas: Canvas, target_layer_id: LayerId): LayerId =
+func find_selected_ancenstor(canvas: Canvas, target_layer_id: LayerId): LayerId =
     var current = target_layer_id
     result = target_layer_id
     while true:
@@ -436,30 +437,35 @@ func find_selected_ancenstor*(canvas: Canvas, target_layer_id: LayerId): LayerId
         of None:
             break
 
-func filter_highest_selected*(canvas: Canvas): Set[LayerId] =
+func filter_highest_selected(canvas: Canvas): Set[LayerId] =
     for layer_id in canvas.multi_selected_layers:
         result = result.incl(find_selected_ancenstor(canvas, layer_id))
 
-func sort_sub(canvas: Canvas, layers: Set[LayerId], current_layer: Option[LayerId]): Vec[LayerId] =
+template layers_sorted(group_start_layer, layer_next_layer: untyped): untyped {.dirty.} =
     var current_layer = current_layer
     while true:
         case canvas.get(current_layer)
         of Some(layer):
             if layer.id in layers:
                 result = result.add(layer.id)
-            else:
-                case layer
-                of Group(group):
-                    result.add(sort_sub(canvas, layers, group.first_layer))
-                of Raster: discard
-            current_layer = layer.next_layer
+            case layer
+            of Group(group):
+                result.add(view_order_sorted(canvas, layers, group.group_start_layer))
+            of Raster: discard
+            current_layer = layer.layer_next_layer
         of None:
             break
 
-func sorted_selection*(canvas: Canvas): Vec[LayerId] =
-    sort_sub(canvas, filter_highest_selected(canvas), canvas.first_layer)
+func view_order_sorted(canvas: Canvas, layers: Set[LayerId], current_layer: Option[LayerId]): Vec[LayerId] =
+    layers_sorted(last_layer, prev_layer)
 
-func get_next_available_selection*(canvas: Canvas, layers: Vec[LayerId]): Option[LayerId] =
+func composite_order_sorted(canvas: Canvas, layers: Set[LayerId], current_layer: Option[LayerId]): Vec[LayerId] =
+    layers_sorted(first_layer, next_layer)
+
+func sorted_selection*(canvas: Canvas): Vec[LayerId] =
+    composite_order_sorted(canvas, filter_highest_selected(canvas), canvas.first_layer)
+
+func get_next_available_selection(canvas: Canvas, layers: Vec[LayerId]): Option[LayerId] =
     if layers.len == 0:
         return None()
     let last = canvas.get(layers.get(layers.len - 1))
@@ -540,6 +546,37 @@ func new_group*(canvas: Canvas): Canvas =
 func new_blank_canvas*(size: VectorI): Canvas =
     result.size = size
     return new_layer(result)
+
+func single_select_layer*(canvas: Canvas, layer_id: LayerId): Canvas =
+    result = canvas
+    result.selected_layer = some(layer_id)
+    result.multi_selected_layers = parazoa.toSet([layer_id])
+
+func range_select_layer*(canvas: Canvas, layer_id: LayerId): Canvas =
+    result = canvas
+
+func next_nearest_selection(canvas: Canvas, layer_id: LayerId): Option[LayerId] =
+    if canvas.multi_selected_layers.len <= 1:
+        return None()
+    let sorted = view_order_sorted(canvas, canvas.multi_selected_layers, canvas.last_layer)
+    let index = sorted.findIt(it == layer_id)
+    if index == -1:
+        return None()
+    elif index == sorted.len - 1:
+        return some(sorted[index - 1])
+    else:
+        return some(sorted[index + 1])
+
+func multi_select_layer*(canvas: Canvas, layer_id: LayerId): Canvas =
+    result = canvas
+    if layer_id in result.multi_selected_layers:
+        if some(layer_id) == result.selected_layer:
+            result.selected_layer = next_nearest_selection(result, layer_id)
+        result.multi_selected_layers = result.multi_selected_layers.excl(layer_id)
+    else:
+        result.multi_selected_layers = result.multi_selected_layers.incl(layer_id)
+        if result.selected_layer.is_none():
+            result.selected_layer = some(layer_id)
 
 func debug_print_layer(layer: Layer, depth: int) =
     debugEcho indent(fmt"{layer.name} {get_blend_mode_name(layer.blend_mode)}", depth * 2)

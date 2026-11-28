@@ -96,11 +96,6 @@ type
     LayerItemData = ref object
         visible: bool
         name: string
-        opacity: cfloat
-        ephemeral_edit: bool
-
-    LayerListData = object
-        layers = newTable[LayerId, LayerItemData]()
 
     ## Maintains the canvas states and UI views.
     Project = ref object
@@ -114,7 +109,7 @@ type
         composites: BBtree[TimelinePos, CompositeData]
         viewports: HashSet[ViewportId]
         timeline_pos = 0.TimelinePos
-        layer_list: LayerListData
+        layer_list = newTable[LayerId, LayerItemData]()
 
     ## Describes the display of a canvas.
     Viewport = ref object
@@ -154,6 +149,8 @@ type
         canvas_sampler: GLuint
         theme: cint
         show_layers = true
+        opacity_slider: cfloat
+        ephemeral_edit = false
 
 proc `=destroy`(app: var type(App()[])) =
     IGFD_Destroy(app.file_dialog)
@@ -445,13 +442,12 @@ func replace_current_canvas(project: Project, canvas: Canvas) =
     project.states[project.current_index] = canvas
 
 func rebuild_layer_list(project: Project) =
-    project.layer_list.layers.clear()
+    project.layer_list.clear()
     let canvas = project.get_current_canvas()
     for layer in canvas.layer_lookup.values:
-        project.layer_list.layers[layer.id] = LayerItemData(
+        project.layer_list[layer.id] = LayerItemData(
             name: layer.name,
             visible: layer.visible,
-            opacity: opacity_to_view(layer.opacity),
         )
 
 func get_next_viewport_id(app: App): ViewportId =
@@ -601,7 +597,7 @@ proc draw_viewports(app: App) =
 proc draw_layer_item(app: App, project: Project, layer_id: LayerId) =
     var canvas = project.get_current_canvas()
     var layer = canvas.get(layer_id)
-    var layer_widget = project.layer_list.layers[layer_id]
+    var layer_widget = project.layer_list[layer_id]
     let id = layer.id.int
     let button_flags = ImGui_ButtonFlags_PressedOnClick
     let indent = 20.0
@@ -611,6 +607,10 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId) =
     let spacing = style[].ItemInnerSpacing
     var start = igGetCursorScreenPos()
     let drawlist = igGetWindowDrawList()
+    var is_selected_layer = case canvas.selected_layer
+        of Some(sel_layer_id):
+            sel_layer_id == layer_id
+        else: false
     drawlist.ImDrawList_ChannelsSplit(2)
     drawlist.ImDrawList_ChannelsSetCurrent(1)
 
@@ -651,26 +651,30 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId) =
     igInvisibleButton(fmt"###layer-node-{id}".cstring, vec2(-1, height), button_flags.ImGuiButtonFlags)
     var factor = 0.0
     if layer_id in canvas.multi_selected_layers:
-        factor += 0.6
+        factor += 0.3
+    if is_selected_layer:
+        factor += 0.3
     if igIsItemHovered(ImGui_HoveredFlags_None.ImguiHoveredFlags):
         factor += 0.2
         if igIsMouseDoubleClicked_Nil(ImGui_MouseButton_Left.ImGuiMouseButton):
             debugEcho &"double clicked {layer.name}"
             # TODO do rename layer here
         elif igIsMouseClicked_Bool(ImGui_MouseButton_Left.ImGuiMouseButton, false):
-            canvas.selected_layer = some(layer_id)
-            canvas.multi_selected_layers = parazoa.toSet([layer_id])
+            if igIsKeyDown_Nil(ImGui_Mod_Ctrl):
+                canvas = multi_select_layer(canvas, layer_id)
+            elif igIsKeyDown_Nil(ImGui_Mod_Shift):
+                canvas = range_select_layer(canvas, layer_id)
+            else:
+                canvas = single_select_layer(canvas, layer_id)
             project.replace_current_canvas(canvas)
         if igIsMouseDown_Nil(ImGui_MouseButton_Left.ImGuiMouseButton):
             factor += 0.2
     let rect_min = igGetItemRectMin()
     let rect_max = igGetItemRectMax()
     var color = igImLerp_Vec4(igGetStyleColorVec4(ImGui_Col_FrameBg.ImGuiCol)[], igGetStyleColorVec4(ImGui_Col_FrameBgActive.ImGuiCol)[], factor)
-    # if layer.is_group():
-    #     color = add_hsv(color, 0, -0.2, -0.2)
     drawlist.ImDrawList_AddRectFilled(rect_min, rect_max, to_color(color), rounding, ImDrawFlags_None.ImDrawFlags)
-    if layer.is_group():
-        let border_color = igGetStyleColorVec4(ImGui_Col_Border.ImGuiCol)[]
+    if layer_id in canvas.multi_selected_layers:
+        let border_color = igGetStyleColorVec4(ImGui_Col_ButtonHovered.ImGuiCol)[]
         drawlist.ImDrawList_AddRect(rect_min, rect_max, to_color(border_color), rounding, border_size, ImDrawFlags_None.ImDrawFlags)
     drawlist.ImDrawList_ChannelsMerge()
 
@@ -698,7 +702,7 @@ var dummy_layer_widget = LayerItemData()
 proc get_current_layer_item_data(project: Project, layer_id: LayerId): LayerItemData =
     if project == nil:
         return dummy_layer_widget
-    return project.layer_list.layers.getOrDefault(layer_id, dummy_layer_widget)
+    return project.layer_list.getOrDefault(layer_id, dummy_layer_widget)
 
 func push_layer_update(project: Project, layer: Layer) =
     var canvas = project.get_current_canvas()
@@ -733,16 +737,16 @@ proc draw_layer_edit_panel(app: App) =
                 igSetItemDefaultFocus()
         igEndCombo()
 
-    var layer_widget = project.get_current_layer_item_data(layer.id)
-    if igSliderFloat("Opacity", layer_widget.opacity.addr, 0, 100, "%.0f", ImGui_SliderFlags_AlwaysClamp.ImGuiSliderFlags):
-        layer.opacity = view_to_opacity(layer_widget.opacity.float)
-        if layer_widget.ephemeral_edit:
+    app.opacity_slider = opacity_to_view(layer.opacity)
+    if igSliderFloat("Opacity", app.opacity_slider.addr, 0, 100, "%.0f", ImGui_SliderFlags_AlwaysClamp.ImGuiSliderFlags):
+        layer.opacity = view_to_opacity(app.opacity_slider.float)
+        if app.ephemeral_edit:
             project.push_layer_update(layer)
     if igIsItemActivated():
-        layer_widget.ephemeral_edit = true
+        app.ephemeral_edit = true
         project.replace_current_layer(layer)
     if igIsItemDeactivatedAfterEdit():
-        layer_widget.ephemeral_edit = false
+        app.ephemeral_edit = false
 
     if toggle_button(ICON_CLIP, "Clipping layer", layer.clip):
         layer.clip = not layer.clip
