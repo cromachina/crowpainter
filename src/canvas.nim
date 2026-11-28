@@ -163,6 +163,24 @@ func update*(canvas: var Canvas, layer: Layer) =
     ## Convenience function to update a canvas layer reference.
     canvas.layer_lookup = canvas.layer_lookup.add(layer.id, layer)
 
+func get_next_layer(layer: Layer): Option[LayerId] =
+    layer.next_layer
+func get_prev_layer(layer: Layer): Option[LayerId] =
+    layer.prev_layer
+func get_first_layer(group: GroupObj): Option[LayerId] =
+    group.first_layer
+func get_last_layer(group: GroupObj): Option[LayerId] =
+    group.last_layer
+
+func set_next_layer(layer: var Layer, layer_id: Option[LayerId]) =
+    layer.next_layer = layer_id
+func set_prev_layer(layer: var Layer, layer_id: Option[LayerId]) =
+    layer.prev_layer = layer_id
+func set_first_layer(group: var GroupObj, layer_id: Option[LayerId]) =
+    group.first_layer = layer_id
+func set_last_layer(group: var GroupObj, layer_id: Option[LayerId]) =
+    group.last_layer = layer_id
+
 func all_equal*[T](s: array[TILE_DATA_SIZE, T]): bool =
     let compared = s[0]
     for value in s:
@@ -178,8 +196,7 @@ func get_mask_frame*(canvas: Canvas, layer: Layer, timeline_pos: TimelinePos): O
 func get_tile_data*[T](frame: T, row_size:int, tile_index: VectorI): MaskPixelArray =
     frame.data[get_linear_index(row_size, tile_index)]
 
-iterator group_layers_iter*(canvas: Canvas, layer_id: Option[LayerId]): auto =
-    ## Iterate children of this group in composite order.
+template group_layers_iter_template(next_layer: untyped): untyped {.dirty.} =
     var layer_id = layer_id
     while true:
         case canvas.get(layer_id)
@@ -189,16 +206,13 @@ iterator group_layers_iter*(canvas: Canvas, layer_id: Option[LayerId]): auto =
         else:
             break
 
+iterator group_layers_iter*(canvas: Canvas, layer_id: Option[LayerId]): auto =
+    ## Iterate children of this group in composite order.
+    group_layers_iter_template(next_layer)
+
 iterator reverse_group_layers_iter*(canvas: Canvas, layer_id: Option[LayerId]): auto =
     ## Iterate children of this group in list view order (reverse composite order).
-    var layer_id = layer_id
-    while true:
-        case canvas.get(layer_id)
-        of Some(layer):
-            yield layer
-            layer_id = layer.prev_layer
-        else:
-            break
+    group_layers_iter_template(prev_layer)
 
 iterator reverse_group_layers_iter*(canvas: Canvas, group: GroupObj): auto =
     for layer in reverse_group_layers_iter(canvas, group.last_layer):
@@ -208,7 +222,9 @@ iterator reverse_group_layers_iter*(canvas: Canvas): auto =
     for layer in reverse_group_layers_iter(canvas, canvas.last_layer):
         yield layer
 
-iterator layers_iter(canvas: Canvas, layer_id: Option[LayerId]): auto {.closure.} =
+iterator layers_iter_template(canvas: Canvas, layer_id: Option[LayerId],
+        first_layer_getter: type(get_first_layer),
+        next_layer_getter: type(get_next_layer)): auto {.closure.} =
     var layer_id = layer_id
     while true:
         case canvas.get(layer_id)
@@ -216,40 +232,25 @@ iterator layers_iter(canvas: Canvas, layer_id: Option[LayerId]): auto {.closure.
             yield layer
             case layer:
             of Group(group):
-                for sublayer in layers_iter(canvas, group.first_layer):
+                for sublayer in layers_iter_template(canvas, first_layer_getter(group), first_layer_getter, next_layer_getter):
                     yield sublayer
             of Raster: discard
-            layer_id = layer.next_layer
+            layer_id = next_layer_getter(layer)
         of None:
             break
 
 iterator layers_iter*(canvas: Canvas): auto =
     ## Iterate all layers in composite order.
-    for layer in layers_iter(canvas, canvas.first_layer):
+    for layer in layers_iter_template(canvas, canvas.first_layer, get_first_layer, get_next_layer):
         yield layer
-
-iterator reverse_layers_iter(canvas: Canvas, layer_id: Option[LayerId]): auto {.closure.} =
-    var layer_id = layer_id
-    while true:
-        case canvas.get(layer_id)
-        of Some(layer):
-            yield layer
-            case layer:
-            of Group(group):
-                for sublayer in reverse_layers_iter(canvas, group.last_layer):
-                    yield sublayer
-            of Raster: discard
-            layer_id = layer.prev_layer
-        of None:
-            break
 
 iterator reverse_layers_iter*(canvas: Canvas): auto =
     ## Iterate all layers in list view order (reverse composite order).
-    for layer in reverse_layers_iter(canvas, canvas.last_layer):
+    for layer in layers_iter_template(canvas, canvas.last_layer, get_last_layer, get_prev_layer):
         yield layer
 
-func get_referenced_layers(canvas: Canvas, layer_id: Option[LayerId]): Set[LayerId] =
-    for layer in layers_iter(canvas, layer_id):
+func get_referenced_layers(canvas: Canvas): Set[LayerId] =
+    for layer in layers_iter(canvas):
         result = result.incl(layer.id)
 
 func get_referenced_frames(canvas: Canvas): Set[FrameId] =
@@ -273,7 +274,7 @@ func keep_keys[K, V](m: Map[K, V], keys: Set[K]): Map[K, V] =
 # TODO If this ends up being a bottleneck, replace with ref counted values.
 func cleanup_references(canvas: Canvas): Canvas =
     result = canvas
-    result.layer_lookup = keep_keys(result.layer_lookup, get_referenced_layers(result, result.first_layer))
+    result.layer_lookup = keep_keys(result.layer_lookup, get_referenced_layers(result))
     result.frame_lookup = keep_keys(result.frame_lookup, get_referenced_frames(result))
     result.mask_frame_lookup = keep_keys(result.mask_frame_lookup, get_referenced_mask_frames(result))
 
@@ -299,45 +300,37 @@ func update_parent_links*(canvas: Canvas, target_layer_id: LayerId): Canvas =
         if target_layer.prev_layer.is_none:
             result.first_layer = some(target_layer_id)
 
-func insert_after*(canvas: Canvas, target_layer_id: LayerId, inserting_layer: Layer): Canvas =
-    ## Insert a layer after the target layer.
+func insert_layer(canvas: Canvas, target_layer_id: LayerId, inserting_layer: Layer,
+        next_layer_getter: type(get_next_layer),
+        prev_layer_getter: type(get_prev_layer),
+        next_layer_setter: type(set_next_layer),
+        prev_layer_setter: type(set_prev_layer)): Canvas =
     result = canvas
     var inserting_layer = inserting_layer
     var target_layer = result.get(target_layer_id)
-    var maybe_next_layer = result.get(target_layer.next_layer)
-    case maybe_next_layer
-    of Some(next_layer):
-        next_layer.prev_layer = some(inserting_layer.id)
-        inserting_layer.next_layer = some(next_layer.id)
-        result.update(next_layer)
+    var maybe_neighbor_layer = result.get(get_next_layer(target_layer))
+    case maybe_neighbor_layer
+    of Some(neighbor_layer):
+        prev_layer_setter(neighbor_layer, some(inserting_layer.id))
+        next_layer_setter(inserting_layer, some(neighbor_layer.id))
+        result.update(neighbor_layer)
     of None:
-        inserting_layer.next_layer = None()
-    target_layer.next_layer = some(inserting_layer.id)
-    inserting_layer.prev_layer = some(target_layer.id)
+        let val: Option[LayerId] = None()
+        next_layer_setter(inserting_layer, val)
+    next_layer_setter(target_layer, some(inserting_layer.id))
+    prev_layer_setter(inserting_layer, some(target_layer.id))
     inserting_layer.parent_layer = target_layer.parent_layer
     result.update(target_layer)
     result.update(inserting_layer)
     return update_parent_links(result, inserting_layer.id)
 
-func insert_before*(canvas: Canvas, target_layer_id: LayerId, inserting_layer: Layer): Canvas =
+func insert_layer_after(canvas: Canvas, target_layer_id: LayerId, inserting_layer: Layer): Canvas =
+    ## Insert a layer after the target layer.
+    insert_layer(canvas, target_layer_id, inserting_layer, get_next_layer, get_prev_layer, set_next_layer, set_prev_layer)
+
+func insert_layer_before(canvas: Canvas, target_layer_id: LayerId, inserting_layer: Layer): Canvas =
     ## Insert a layer before the target layer.
-    result = canvas
-    var inserting_layer = inserting_layer
-    var target_layer = result.get(target_layer_id)
-    var maybe_prev_layer = result.get(target_layer.prev_layer)
-    case maybe_prev_layer
-    of Some(prev_layer):
-        prev_layer.next_layer = some(inserting_layer.id)
-        inserting_layer.prev_layer = some(prev_layer.id)
-        result.update(prev_layer)
-    of None:
-        inserting_layer.prev_layer = None()
-    target_layer.prev_layer = some(inserting_layer.id)
-    inserting_layer.next_layer = some(target_layer.id)
-    inserting_layer.parent_layer = target_layer.parent_layer
-    result.update(target_layer)
-    result.update(inserting_layer)
-    return update_parent_links(result, inserting_layer.id)
+    insert_layer(canvas, target_layer_id, inserting_layer, get_prev_layer, get_next_layer, set_prev_layer, set_next_layer)
 
 func insert_into_group*(canvas: Canvas, target_layer_id: LayerId, inserting_layer: Layer): Canvas =
     ## Insert a layer into the target group in the last position.
@@ -347,7 +340,7 @@ func insert_into_group*(canvas: Canvas, target_layer_id: LayerId, inserting_laye
     of Group(group):
         case group.last_layer
         of Some(last_layer):
-            result = insert_after(result, last_layer, inserting_layer)
+            result = insert_layer_after(result, last_layer, inserting_layer)
         of None:
             group.last_layer = some(inserting_layer.id)
             group.first_layer = some(inserting_layer.id)
@@ -357,7 +350,7 @@ func insert_into_group*(canvas: Canvas, target_layer_id: LayerId, inserting_laye
             result.update(inserting_layer)
     of Raster:
         # How did this happen? Just insert after.
-        result = insert_after(canvas, target_layer_id, inserting_layer)
+        result = insert_layer_after(canvas, target_layer_id, inserting_layer)
 
 func insert_new_to_selected_layer*(canvas: Canvas, inserting_layer: Layer): Canvas =
     ## Insert a new layer to the selected layer position.
@@ -371,14 +364,14 @@ func insert_new_to_selected_layer*(canvas: Canvas, inserting_layer: Layer): Canv
         of Group:
             result = insert_into_group(result, selected_layer_id, inserting_layer)
         of Raster:
-            result = insert_after(result, selected_layer_id, inserting_layer)
+            result = insert_layer_after(result, selected_layer_id, inserting_layer)
     # In the "no selection" case, there are also no layers.
     of None:
         case result.last_layer
         # Something weird happened, there is no selection but layers do exist.
         # Try to insert after the last layer.
         of Some(last_layer_id):
-            result = insert_after(result, last_layer_id, inserting_layer)
+            result = insert_layer_after(result, last_layer_id, inserting_layer)
         of None:
             result.last_layer = some(inserting_layer.id)
             result.first_layer = some(inserting_layer.id)
@@ -441,7 +434,9 @@ func filter_highest_selected(canvas: Canvas): Set[LayerId] =
     for layer_id in canvas.multi_selected_layers:
         result = result.incl(find_selected_ancenstor(canvas, layer_id))
 
-template layers_sorted(group_start_layer, layer_next_layer: untyped): untyped {.dirty.} =
+func layers_sorted(canvas: Canvas, layers: Set[LayerId], current_layer: Option[LayerId],
+        first_layer_getter: type(get_first_layer),
+        next_layer_getter: type(get_next_layer)): Vec[LayerId] =
     var current_layer = current_layer
     while true:
         case canvas.get(current_layer)
@@ -450,20 +445,20 @@ template layers_sorted(group_start_layer, layer_next_layer: untyped): untyped {.
                 result = result.add(layer.id)
             case layer
             of Group(group):
-                result.add(view_order_sorted(canvas, layers, group.group_start_layer))
+                result.add(layers_sorted(canvas, layers, first_layer_getter(group), first_layer_getter, next_layer_getter))
             of Raster: discard
-            current_layer = layer.layer_next_layer
+            current_layer = next_layer_getter(layer)
         of None:
             break
 
-func view_order_sorted(canvas: Canvas, layers: Set[LayerId], current_layer: Option[LayerId]): Vec[LayerId] =
-    layers_sorted(last_layer, prev_layer)
+func view_order_sorted(canvas: Canvas, layers: Set[LayerId]): Vec[LayerId] =
+    layers_sorted(canvas, layers, canvas.last_layer, get_last_layer, get_prev_layer)
 
-func composite_order_sorted(canvas: Canvas, layers: Set[LayerId], current_layer: Option[LayerId]): Vec[LayerId] =
-    layers_sorted(first_layer, next_layer)
+func composite_order_sorted(canvas: Canvas, layers: Set[LayerId]): Vec[LayerId] =
+    layers_sorted(canvas, layers, canvas.first_layer, get_first_layer, get_next_layer)
 
 func sorted_selection*(canvas: Canvas): Vec[LayerId] =
-    composite_order_sorted(canvas, filter_highest_selected(canvas), canvas.first_layer)
+    composite_order_sorted(canvas, filter_highest_selected(canvas))
 
 func get_next_available_selection(canvas: Canvas, layers: Vec[LayerId]): Option[LayerId] =
     if layers.len == 0:
@@ -505,11 +500,11 @@ func move_layers_to_group*(canvas: Canvas, target_layer_id: LayerId): Canvas =
 
 func move_layers_after*(canvas: Canvas, target_layer_id: LayerId): Canvas =
     ## Move the current selection to after the target layer.
-    move_layers(canvas, target_layer_id, insert_after)
+    move_layers(canvas, target_layer_id, insert_layer_after)
 
 func move_layers_before*(canvas: Canvas, target_layer_id: LayerId): Canvas =
     ## Move the current selection to before the target layer.
-    move_layers(canvas, target_layer_id, insert_before)
+    move_layers(canvas, target_layer_id, insert_layer_before)
 
 func new_layer*(canvas: Canvas): Canvas =
     result = canvas
@@ -558,7 +553,7 @@ func range_select_layer*(canvas: Canvas, layer_id: LayerId): Canvas =
 func next_nearest_selection(canvas: Canvas, layer_id: LayerId): Option[LayerId] =
     if canvas.multi_selected_layers.len <= 1:
         return None()
-    let sorted = view_order_sorted(canvas, canvas.multi_selected_layers, canvas.last_layer)
+    let sorted = view_order_sorted(canvas, canvas.multi_selected_layers)
     let index = sorted.findIt(it == layer_id)
     if index == -1:
         return None()
