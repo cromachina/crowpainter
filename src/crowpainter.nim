@@ -797,10 +797,10 @@ proc draw_layer_edit_panel(app: App) =
     if igSliderFloat("Opacity", app.opacity_slider.addr, 0, 100, "%.0f", ImGui_SliderFlags_AlwaysClamp.ImGuiSliderFlags):
         layer.opacity = view_to_opacity(app.opacity_slider.float)
         if app.ephemeral_edit:
-            project.push_layer_update(layer)
+            project.replace_current_layer(layer)
     if igIsItemActivated():
         app.ephemeral_edit = true
-        project.replace_current_layer(layer)
+        project.push_layer_update(layer)
     if igIsItemDeactivatedAfterEdit():
         app.ephemeral_edit = false
 
@@ -1006,7 +1006,6 @@ proc main(): void =
     var pool = new_thread_pool(2)
     var app = new_app()
 
-    app.new_project(app.new_canvas_dialog.name, app.new_canvas_dialog.size)
     var style = igGetStyle()
     with style[]:
         WindowPadding = vec2(3, 3)
@@ -1022,12 +1021,14 @@ proc main(): void =
         DragDropTargetRounding = 4
 
     # TESTING
-    app.new_layer()
-    app.new_layer()
-    app.new_layer()
-    app.new_group()
-    app.new_layer()
-    app.new_layer()
+    block:
+        app.new_project(app.new_canvas_dialog.name, app.new_canvas_dialog.size)
+        app.new_layer()
+        app.new_layer()
+        app.new_layer()
+        app.new_group()
+        app.new_layer()
+        app.new_layer()
 
     while app.running:
         var e: SDL_Event
