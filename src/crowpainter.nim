@@ -588,12 +588,12 @@ proc draw_viewports(app: App) =
     for viewport in to_close:
         app.close_viewport(viewport)
 
-proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_parent: bool = true) =
+proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_parent: bool = true, depth: int = 0) =
     var canvas = project.get_current_canvas()
     var layer = canvas.get(layer_id)
     let id = layer.id.int
     let button_flags = ImGui_ButtonFlags_PressedOnClick
-    let indent = 20.0
+    let indent = 20.0 * depth.cfloat
     let style = igGetStyle()
     let rounding = style[].FrameRounding
     let border_size = style[].FrameBorderSize
@@ -606,6 +606,9 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_pare
         else: false
     drawlist.ImDrawList_ChannelsSplit(2)
     drawlist.ImDrawList_ChannelsSetCurrent(1)
+
+    if indent > 0:
+        igIndent(indent)
 
     let active_visible = layer.visible and visible_parent
     let icon = if layer.visible: ICON_VISIBILITY else: ICON_REMOVE
@@ -649,6 +652,9 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_pare
     igPopStyleVar(1)
     igEndGroup()
 
+    if indent > 0:
+        igUnIndent(indent)
+
     drawlist.ImDrawList_ChannelsSetCurrent(0)
     let cur_end = igGetCursorScreenPos()
     var height = cur_end.y - start.y
@@ -676,7 +682,8 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_pare
             project.replace_current_canvas(canvas)
         if igIsMouseDown_Nil(ImGui_MouseButton_Left.ImGuiMouseButton):
             factor += 0.2
-    let rect_min = igGetItemRectMin()
+    var rect_min = igGetItemRectMin()
+    rect_min.x += indent
     let rect_max = igGetItemRectMax()
     var color = igImLerp_Vec4(igGetStyleColorVec4(ImGui_Col_FrameBg.ImGuiCol)[], igGetStyleColorVec4(ImGui_Col_FrameBgActive.ImGuiCol)[], factor)
     drawlist.ImDrawList_AddRectFilled(rect_min, rect_max, to_color(color), rounding, ImDrawFlags_None.ImDrawFlags)
@@ -689,10 +696,8 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_pare
     case layer
     of Group(group):
         if group.open:
-            igIndent(indent)
             for layer in view_order_group_layers_iter(canvas, group):
-                draw_layer_item(app, project, layer.id, active_visible)
-            igUnIndent(indent)
+                draw_layer_item(app, project, layer.id, active_visible, depth + 1)
     else: discard
 
 func get_current_layer(project: Project): tuple[layer: Layer, valid: bool] =
