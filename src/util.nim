@@ -112,7 +112,7 @@ func union*[T](s1: Set[T], s2: Set[T]): Set[T] =
   var res = s1
   for k in s2.items:
     res = res.incl(k)
-  res
+  return res
 
 func to_seq*[T](s: Set[T]): seq[T] =
     for v in s:
