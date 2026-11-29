@@ -593,6 +593,15 @@ func multi_select_layer*(canvas: Canvas, layer_id: LayerId): Canvas =
         if result.selected_layer.is_none():
             result.selected_layer = some(layer_id)
 
+func set_blend_mode*(canvas: Canvas, mode: BlendMode): Canvas =
+    result = canvas
+    for layer_id in result.multi_selected_layers:
+        var layer = result.get(layer_id)
+        if mode == BlendMode.Pass and not layer.is_group():
+            continue
+        layer.blend_mode = mode
+        result.update(layer)
+
 template def_toggle_property(prop_name: untyped): untyped =
     func `toggle prop_name`*(canvas: Canvas): Canvas =
         result = canvas

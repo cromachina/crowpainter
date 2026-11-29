@@ -481,6 +481,11 @@ func new_group(app: App) =
 func delete_layers(app: App) =
     app.do_canvas_operation(canvas.delete_layers)
 
+func set_blend_mode(app: App, mode: BlendMode) =
+    let op = proc (canvas: Canvas): Canvas {.noSideEffect.} =
+        canvas.set_blend_mode(mode)
+    app.do_canvas_operation(op)
+
 func toggle_clipping(app: App) =
     app.do_canvas_operation(canvas.toggle_clipping)
 
@@ -737,8 +742,7 @@ proc draw_layer_edit_panel(app: App) =
                 continue
             let selected = mode == layer.blend_mode
             if igSelectable_Bool(get_blend_mode_name(mode).cstring, selected, ImGui_SelectableFlags_None.ImGuiSelectableFlags, vec2(0, 0)):
-                layer.blend_mode = mode
-                project.push_layer_update(layer)
+                app.set_blend_mode(mode)
             if selected:
                 igSetItemDefaultFocus()
         igEndCombo()
