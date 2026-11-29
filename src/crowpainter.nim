@@ -949,6 +949,7 @@ proc main(): void =
     # Initialize SDL
     var logger = newConsoleLogger()
     check_sdl(SDL_Init(SDL_INIT_VIDEO))
+    defer: SDL_Quit_proc()
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1)
     var window = SDL_CreateWindow("crowpainter", 800, 600, SDL_WINDOW_RESIZABLE or SDL_WINDOW_OPENGL)
     check_sdl(window != nil)
