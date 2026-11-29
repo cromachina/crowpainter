@@ -92,11 +92,6 @@ proc `=destroy`(composite: type(CompositeData()[])) =
     glDeleteBuffers(1, composite.pbo.addr)
 
 type
-    # Because the canvas state is immutable some of it has to be duplicated in the UI.
-    LayerItemData = ref object
-        visible: bool
-        name: string
-
     ## Maintains the canvas states and UI views.
     Project = ref object
         id: ProjectId
@@ -109,7 +104,6 @@ type
         composites: BBtree[TimelinePos, CompositeData]
         viewports: HashSet[ViewportId]
         timeline_pos = 0.TimelinePos
-        layer_list = newTable[LayerId, LayerItemData]()
 
     ## Describes the display of a canvas.
     Viewport = ref object
@@ -377,7 +371,8 @@ proc toggle_button(icon: Rune, tooltip: string, active: bool): bool =
     result = igButtonEx(icon.glyph, vec2(0, 0), ImGui_ButtonFlags_PressedOnClick.ImGuiButtonFlags)
     if not active:
         igPopStyleColor(4)
-    igSetItemTooltip(tooltip.cstring)
+    if tooltip.len != 0:
+        igSetItemTooltip(tooltip.cstring)
 
 proc simple_button(icon: Rune, tooltip: string): bool =
     result = igButtonEx(icon.glyph, vec2(0, 0), ImGui_ButtonFlags_None.ImGuiButtonFlags)
@@ -441,15 +436,6 @@ func push_canvas(project: Project, canvas: Canvas, stack_limit: int = 100) =
 func replace_current_canvas(project: Project, canvas: Canvas) =
     project.states[project.current_index] = canvas
 
-func rebuild_layer_list(project: Project) =
-    project.layer_list.clear()
-    let canvas = project.get_current_canvas()
-    for layer in canvas.layer_lookup.values:
-        project.layer_list[layer.id] = LayerItemData(
-            name: layer.name,
-            visible: layer.visible,
-        )
-
 func get_next_viewport_id(app: App): ViewportId =
     result = app.next_viewport_id
     app.next_viewport_id += 1
@@ -479,28 +465,36 @@ proc new_project(app: App, name: string, pixel_size: VectorI) =
     app.projects[project.id] = project
     app.viewports[viewport.id] = viewport
     app.active_project = project
-    project.rebuild_layer_list()
+
+func do_canvas_operation(app: App, operation: proc (canvas: Canvas): Canvas {.noSideEffect.}) =
+    var project = app.active_project
+    if project.isNil:
+        return
+    project.push_canvas(operation(project.get_current_canvas()))
 
 func new_layer(app: App) =
-    var project = app.active_project
-    if project.isNil:
-        return
-    project.push_canvas(new_layer(project.get_current_canvas()))
-    project.rebuild_layer_list()
+    app.do_canvas_operation(canvas.new_layer)
 
 func new_group(app: App) =
-    var project = app.active_project
-    if project.isNil:
-        return
-    project.push_canvas(new_group(project.get_current_canvas()))
-    project.rebuild_layer_list()
+    app.do_canvas_operation(canvas.new_group)
 
 func delete_layers(app: App) =
-    var project = app.active_project
-    if project.isNil:
-        return
-    project.push_canvas(delete_layers(project.get_current_canvas()))
-    project.rebuild_layer_list()
+    app.do_canvas_operation(canvas.delete_layers)
+
+func toggle_clipping(app: App) =
+    app.do_canvas_operation(canvas.toggle_clipping)
+
+func toggle_lock_alpha(app: App) =
+    app.do_canvas_operation(canvas.toggle_lock_alpha)
+
+func toggle_lock_draw(app: App) =
+    app.do_canvas_operation(canvas.toggle_lock_draw)
+
+func toggle_lock_move(app: App) =
+    app.do_canvas_operation(canvas.toggle_lock_move)
+
+func toggle_lock_all(app: App) =
+    app.do_canvas_operation(canvas.toggle_lock_all)
 
 proc draw_open_dialog(app: App) =
     if IGFD_DisplayDialog(app.file_dialog, "open-dialog", ImGui_WindowFlags_NoCollapse.ImGuiWindowFlags, vec2(500, 400), vec2(10000, 10000)):
@@ -594,10 +588,9 @@ proc draw_viewports(app: App) =
     for viewport in to_close:
         app.close_viewport(viewport)
 
-proc draw_layer_item(app: App, project: Project, layer_id: LayerId) =
+proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_parent: bool = true) =
     var canvas = project.get_current_canvas()
     var layer = canvas.get(layer_id)
-    var layer_widget = project.layer_list[layer_id]
     let id = layer.id.int
     let button_flags = ImGui_ButtonFlags_PressedOnClick
     let indent = 20.0
@@ -614,10 +607,15 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId) =
     drawlist.ImDrawList_ChannelsSplit(2)
     drawlist.ImDrawList_ChannelsSetCurrent(1)
 
-    if igCheckbox(fmt"###layer-visible-{id}".cstring, layer_widget.visible.addr):
-        layer.visible = layer_widget.visible
+    let active_visible = layer.visible and visible_parent
+    let icon = if layer.visible: ICON_VISIBILITY else: ICON_REMOVE
+    igPushID_Int(layer_id.cint)
+    if toggle_button(icon, "", active_visible):
+        layer.visible = not layer.visible
         canvas.update(layer)
         project.replace_current_canvas(canvas)
+    igPopID()
+
     same_line()
 
     case layer
@@ -683,7 +681,7 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId) =
         if group.open:
             igIndent(indent)
             for layer in view_order_group_layers_iter(canvas, group):
-                draw_layer_item(app, project, layer.id)
+                draw_layer_item(app, project, layer.id, active_visible)
             igUnIndent(indent)
     else: discard
 
@@ -696,13 +694,6 @@ func get_current_layer(project: Project): tuple[layer: Layer, valid: bool] =
         return (canvas.get(layer_id), true)
     of None:
         return (Layer(), false)
-
-var dummy_layer_widget = LayerItemData()
-
-proc get_current_layer_item_data(project: Project, layer_id: LayerId): LayerItemData =
-    if project == nil:
-        return dummy_layer_widget
-    return project.layer_list.getOrDefault(layer_id, dummy_layer_widget)
 
 func push_layer_update(project: Project, layer: Layer) =
     var canvas = project.get_current_canvas()
@@ -748,27 +739,22 @@ proc draw_layer_edit_panel(app: App) =
     if igIsItemDeactivatedAfterEdit():
         app.ephemeral_edit = false
 
-    if toggle_button(ICON_CLIP, "Clipping layer", layer.clip):
-        layer.clip = not layer.clip
-        project.push_layer_update(layer)
+    if toggle_button(ICON_CLIP, "Clipping layer", layer.clipping):
+        app.toggle_clipping()
     same_line()
     igSeparatorEx(ImGui_SeparatorFlags_Vertical.ImGuiSeparatorFlags, 1)
     same_line()
     if toggle_button(ICON_ALPHA, "Lock opacity", layer.lock_alpha):
-        layer.lock_alpha = not layer.lock_alpha
-        project.push_layer_update(layer)
+        app.toggle_lock_alpha()
     same_line()
     if toggle_button(ICON_PENCIL, "Lock drawing", layer.lock_draw):
-        layer.lock_draw = not layer.lock_draw
-        project.push_layer_update(layer)
+        app.toggle_lock_draw()
     same_line()
     if toggle_button(ICON_MOVE, "Lock moving", layer.lock_move):
-        layer.lock_move = not layer.lock_move
-        project.push_layer_update(layer)
+        app.toggle_lock_move()
     same_line()
     if toggle_button(ICON_LOCK, "Lock all", layer.lock_all):
-        layer.lock_all = not layer.lock_all
-        project.push_layer_update(layer)
+        app.toggle_lock_all()
 
     igEndDisabled()
 

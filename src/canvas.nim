@@ -73,7 +73,7 @@ type
         lock_draw*: bool = false
         lock_move*: bool = false
         lock_all*: bool = false
-        clip*: bool = false
+        clipping*: bool = false
         masks*: BBTree[TimelinePos, MaskFrameId]
         case
         of Raster:
@@ -592,6 +592,25 @@ func multi_select_layer*(canvas: Canvas, layer_id: LayerId): Canvas =
         result.multi_selected_layers = result.multi_selected_layers.incl(layer_id)
         if result.selected_layer.is_none():
             result.selected_layer = some(layer_id)
+
+template def_toggle_property(prop_name: untyped): untyped =
+    func `toggle prop_name`*(canvas: Canvas): Canvas =
+        result = canvas
+        case result.selected_layer
+        of Some(selected_layer_id):
+            let selected_layer = result.get(selected_layer_id)
+            let value = not selected_layer.prop_name
+            for layer_id in result.multi_selected_layers:
+                var layer = result.get(layer_id)
+                layer.prop_name = value
+                result.update(layer)
+        else: discard
+
+def_toggle_property(clipping)
+def_toggle_property(lock_alpha)
+def_toggle_property(lock_draw)
+def_toggle_property(lock_move)
+def_toggle_property(lock_all)
 
 func debug_print_layer(layer: Layer, depth: int) =
     debugEcho indent(fmt"{layer.name} {get_blend_mode_name(layer.blend_mode)}", depth * 2)
