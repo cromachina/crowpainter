@@ -1008,6 +1008,7 @@ proc main(): void =
         PopupRounding = 4
         GrabRounding = 4
         MenuItemRounding = 4
+        DragDropTargetRounding = 4
 
     # TESTING
     app.new_layer()
@@ -1053,6 +1054,10 @@ proc main(): void =
 
         # let style = igGetStyle()
         # igShowStyleEditor(style)
+
+        if igIsMouseReleased_Nil(ImGui_MouseButton_Left.ImGuiMouseButton):
+            app.drag_layer = None()
+            igClearDragDrop()
 
         igRender()
         glViewport(0, 0, io.DisplaySize.x.GLsizei, io.DisplaySize.y.GLsizei)
