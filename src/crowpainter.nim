@@ -609,12 +609,16 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_pare
 
     let active_visible = layer.visible and visible_parent
     let icon = if layer.visible: ICON_VISIBILITY else: ICON_REMOVE
+    igBeginGroup()
     igPushID_Int(layer_id.cint)
     if toggle_button(icon, "", active_visible):
         layer.visible = not layer.visible
         canvas.update(layer)
         project.replace_current_canvas(canvas)
     igPopID()
+
+    igText(if is_selected_layer: ICON_PENCIL.glyph else: "".cstring)
+    igEndGroup()
 
     same_line()
 
@@ -633,10 +637,15 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_pare
     igPushStyleVar_Y(ImGui_StyleVar_ItemSpacing.ImGuiStyleVar, 0.0)
     igText(layer.name.cstring)
     let font_size = igGetFontSize() * 0.75
+    igBeginGroup()
     igPushFont(nil, font_size)
     igText(get_blend_mode_name(layer.blend_mode).cstring)
     igText(fmt"{opacity_to_view(layer.opacity).int}%%".cstring)
     igPopFont()
+    igEndGroup()
+    if layer.lock_alpha or layer.lock_draw or layer.lock_move or layer.lock_all:
+        same_line()
+        igText(ICON_LOCK.glyph)
     igPopStyleVar(1)
     igEndGroup()
 
@@ -672,7 +681,8 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_pare
     var color = igImLerp_Vec4(igGetStyleColorVec4(ImGui_Col_FrameBg.ImGuiCol)[], igGetStyleColorVec4(ImGui_Col_FrameBgActive.ImGuiCol)[], factor)
     drawlist.ImDrawList_AddRectFilled(rect_min, rect_max, to_color(color), rounding, ImDrawFlags_None.ImDrawFlags)
     if layer_id in canvas.multi_selected_layers:
-        let border_color = igGetStyleColorVec4(ImGui_Col_ButtonHovered.ImGuiCol)[]
+        let border_factor = if is_selected_layer: 1.0 else: 0.25
+        let border_color = igImLerp_Vec4(color, igGetStyleColorVec4(ImGui_Col_ButtonHovered.ImGuiCol)[], border_factor)
         drawlist.ImDrawList_AddRect(rect_min, rect_max, to_color(border_color), rounding, border_size, ImDrawFlags_None.ImDrawFlags)
     drawlist.ImDrawList_ChannelsMerge()
 
