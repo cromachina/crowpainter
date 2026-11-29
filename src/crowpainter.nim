@@ -87,7 +87,8 @@ type
         texture: GLuint
         pbo: GLuint
 
-proc `=destroy`(composite: type(CompositeData()[])) =
+proc `=destroy`(composite: var type(CompositeData()[])) =
+    composite.composite = nil
     glDeleteTextures(1, composite.texture.addr)
     glDeleteBuffers(1, composite.pbo.addr)
 
@@ -148,10 +149,14 @@ type
         ephemeral_edit = false
 
 proc `=destroy`(app: var type(App()[])) =
-    IGFD_Destroy(app.file_dialog)
+    app.projects = nil
+    app.viewports = nil
+    app.active_project = nil
+    app.active_tool = nil
     glDeleteTextures(1, app.checker_texture.addr)
     glDeleteSamplers(1, app.checker_sampler.addr)
     glDeleteSamplers(1, app.canvas_sampler.addr)
+    IGFD_Destroy(app.file_dialog)
 
 func `$`(v: ImVec2): string =
     &"{{{v.x}, {v.y}}}"
