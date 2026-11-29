@@ -831,6 +831,8 @@ proc draw_layer_edit_panel(app: App) =
     if simple_button(ICON_GROUP, "New group"):
         app.new_group()
     same_line()
+
+    igBeginDisabled(layer_edit_disabled)
     if simple_button(ICON_MASK, "Add mask"):
         discard
     same_line()
@@ -848,6 +850,7 @@ proc draw_layer_edit_panel(app: App) =
     same_line()
     if simple_button(ICON_DELETE, "Delete selected layers"):
         app.delete_layers()
+    igEndDisabled()
 
     igEndDisabled()
 
