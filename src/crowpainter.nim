@@ -578,6 +578,8 @@ proc close_viewport(app: App, viewport: Viewport) =
     # Delete viewport
     project.viewports.excl(viewport.id)
     app.viewports.del(viewport.id)
+    if project.viewports.len == 0:
+        app.projects.del(project.id)
     # Switch to next viewport. Probably need to get window from imgui
     if app.viewports.len > 0:
         for viewport in app.viewports.values:
