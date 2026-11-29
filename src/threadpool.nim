@@ -1,5 +1,5 @@
-when not (compileOption("mm", "atomicArc") or compileOption("mm", "boehm")):
-    {.fatal: "This program must be compiled with --mm:atomicArc or --mm:boehm".}
+when not (compileOption("mm", "atomicArc") or compileOption("mm", "yrc")):
+    {.fatal: "This program must be compiled with --mm:atomicArc or --mm:yrc".}
 
 when not compileOption("threads"):
     {.fatal: "This program must be compiled with --threads:on".}
@@ -23,6 +23,11 @@ type
         lock: Lock
         cond: Cond
 
+proc `=destroy`(lcond: var type(LCond()[])) =
+    lcond.lock.deinitLock
+    lcond.cond.deinitCond
+
+type
     ChannelType[T] = object
         lcond: LCond
         queue: Deque[T]
@@ -45,16 +50,7 @@ type
         workers: seq[WorkerThread]
 
 proc new_lcond*(): LCond =
-    when defined boehmGC:
-        result.new(proc (x: auto) =
-            x.lock.deinitLock
-            x.cond.deinitCond
-        )
-    else:
-        result.new(proc (x: typeof(LCond()[])) =
-            x.lock.deinitLock
-            x.cond.deinitCond
-        )
+    result.new
     result.lock.initLock
     result.cond.initCond
 
