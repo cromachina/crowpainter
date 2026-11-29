@@ -866,7 +866,7 @@ proc draw_layers_list(app: App) =
                     let canvas = project.get_current_canvas()
                     for layer in view_order_group_layers_iter(canvas):
                         draw_layer_item(app, project, layer.id)
-                igEndChild()
+            igEndChild()
         igEnd()
 
 proc set_theme(app: App) =
