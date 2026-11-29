@@ -144,6 +144,7 @@ type
         theme: cint
         show_layers = true
         opacity_slider: cfloat
+        drag_layer: Option[LayerId]
         ephemeral_edit = false
 
 proc `=destroy`(app: var type(App()[])) =
@@ -593,6 +594,16 @@ proc draw_viewports(app: App) =
     for viewport in to_close:
         app.close_viewport(viewport)
 
+const drag_drop_key = "layer-drag-op"
+
+proc layer_drop_target(app: App, id: string, height: cfloat, operation: proc ()) =
+    igInvisibleButton(fmt"###layer-drop-{id}".cstring, vec2(-1, height), ImGui_ButtonFlags_None.ImGuiButtonFlags)
+    if igBeginDragDropTarget():
+        if igAcceptDragDropPayload(drag_drop_key, ImGui_DragDropFlags_None.ImGuiDragDropFlags) != nil:
+            operation()
+            app.drag_layer = None()
+        igEndDragDropTarget()
+
 proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_parent: bool = true, depth: int = 0) =
     var canvas = project.get_current_canvas()
     var layer = canvas.get(layer_id)
@@ -612,6 +623,7 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_pare
     drawlist.ImDrawList_ChannelsSplit(2)
     drawlist.ImDrawList_ChannelsSetCurrent(1)
 
+    # Draw layer info and buttons
     if indent > 0:
         igIndent(indent)
 
@@ -627,7 +639,6 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_pare
 
     igText(if is_selected_layer: ICON_PENCIL.glyph else: "".cstring)
     igEndGroup()
-
     same_line()
 
     case layer
@@ -661,12 +672,19 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_pare
         igUnIndent(indent)
 
     drawlist.ImDrawList_ChannelsSetCurrent(0)
-    let cur_end = igGetCursorScreenPos()
+    var cur_end = igGetCursorScreenPos()
     var height = cur_end.y - start.y
 
     igSetCursorScreenPos(start)
     igSetNextItemAllowOverlap()
     igInvisibleButton(fmt"###layer-node-{id}".cstring, vec2(-1, height), button_flags.ImGuiButtonFlags)
+    if igBeginDragDropSource(ImGui_DragDropFlags_None.ImGuiDragDropFlags):
+        igSetDragDropPayload(drag_drop_key.cstring, nil, 0, ImGui_Cond_None.ImGuiCond)
+        app.drag_layer = some(layer_id)
+        igText(ICON_LAYER.glyph)
+        igEndDragDropSource()
+
+    # Draw background
     var factor = 0.0
     if layer_id in canvas.multi_selected_layers:
         factor += 0.3
@@ -677,7 +695,7 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_pare
         if igIsMouseDoubleClicked_Nil(ImGui_MouseButton_Left.ImGuiMouseButton):
             debugEcho &"double clicked {layer.name}"
             # TODO do rename layer here
-        elif igIsMouseClicked_Bool(ImGui_MouseButton_Left.ImGuiMouseButton, false):
+        elif igIsMouseReleased_Nil(ImGui_MouseButton_Left.ImGuiMouseButton):
             if igIsKeyDown_Nil(ImGui_Mod_Ctrl):
                 canvas = multi_select_layer(canvas, layer_id)
             elif igIsKeyDown_Nil(ImGui_Mod_Shift):
@@ -696,6 +714,27 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_pare
         let border_factor = if is_selected_layer: 1.0 else: 0.25
         let border_color = igImLerp_Vec4(color, igGetStyleColorVec4(ImGui_Col_ButtonHovered.ImGuiCol)[], border_factor)
         drawlist.ImDrawList_AddRect(rect_min, rect_max, to_color(border_color), rounding, border_size, ImDrawFlags_None.ImDrawFlags)
+
+    # Draw drag drop indicators.
+    case app.drag_layer
+    of Some(layer_id):
+        igSetCursorScreenPos(start)
+        igPushStyleVarY(ImGui_StyleVar_ItemSpacing.ImGuiStyleVar, 0)
+        case layer
+        of Group(group):
+            let drop_height = height / 3
+            app.layer_drop_target(fmt"top-{id}", drop_height, () => nil)
+            app.layer_drop_target(fmt"mid-{id}", drop_height, () => nil)
+            app.layer_drop_target(fmt"bot-{id}", drop_height, () => nil)
+        else:
+            let drop_height = height / 2
+            app.layer_drop_target(fmt"top-{id}", drop_height, () => nil)
+            app.layer_drop_target(fmt"bot-{id}", drop_height, () => nil)
+        igPopStyleVar(1)
+        igSetCursorScreenPos(start)
+        igDummy(vec2(-1, height))
+    else: discard
+
     drawlist.ImDrawList_ChannelsMerge()
 
     case layer

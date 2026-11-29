@@ -501,12 +501,12 @@ func move_layers_to_group*(canvas: Canvas, target_layer_id: LayerId): Canvas =
     ## Move the current selection into a target group.
     move_layers(canvas, target_layer_id, insert_into_group)
 
-func move_layers_after*(canvas: Canvas, target_layer_id: LayerId): Canvas =
-    ## Move the current selection to after the target layer.
+func move_layers_above*(canvas: Canvas, target_layer_id: LayerId): Canvas =
+    ## Move the current selection to above the target layer in view order.
     move_layers(canvas, target_layer_id, insert_layer_after)
 
-func move_layers_before*(canvas: Canvas, target_layer_id: LayerId): Canvas =
-    ## Move the current selection to before the target layer.
+func move_layers_below*(canvas: Canvas, target_layer_id: LayerId): Canvas =
+    ## Move the current selection to bewlow the target layer in view order.
     move_layers(canvas, target_layer_id, insert_layer_before)
 
 func new_layer*(canvas: Canvas): Canvas =
