@@ -127,6 +127,10 @@ type
         background_color: array[3, cfloat]
         background_transparent: bool
 
+    RenameLayerDialog = object
+        show: bool
+        name: string
+
     StatusInfo = object
         last_update: float
         usage_mem: int
@@ -147,6 +151,7 @@ type
         brush_bg_color: ColorRgbBytePixel
         brush_transparency: bool
         new_canvas_dialog: NewCanvasDialog
+        rename_layer_dialog: RenameLayerDialog
         file_dialog: ptr ImGuiFileDialog
         last_dir = "."
         checker_texture: GLuint
@@ -542,17 +547,52 @@ proc draw_new_canvas_dialog(app: App) =
     igSetNextWindowPos(center, ImGui_Cond_Appearing.ImGuiCond, vec2(0.5, 0.5))
     if igBeginPopupModal(id.cstring, nil, (ImGui_WindowFlags_AlwaysAutoResize).ImGuiWindowFlags):
         var name = app.new_canvas_dialog.name.cstring
-        igInputText("File Name", name, app.new_canvas_dialog.name.capacity().csize_t, ImGui_InputTextFlags_None.ImGuiInputTextFlags, nil, nil)
+        igInputTextWithHint("File Name", "Canvas name cannot be empty", name, 255, ImGui_InputTextFlags_None.ImGuiInputTextFlags, nil, nil)
         igInputInt("Width", cast[ptr cint](app.new_canvas_dialog.size.x.addr), 10, 100, ImGui_InputTextFlags_CharsDecimal.ImGuiInputTextFlags)
         igInputInt("Height", cast[ptr cint](app.new_canvas_dialog.size.y.addr), 10, 100, ImGui_InputTextFlags_CharsDecimal.ImGuiInputTextFlags)
         igColorEdit3("Background", app.new_canvas_dialog.background_color, ImGui_ColorEditFlags_NoInputs.ImGuiColorEditFlags)
         igCheckbox("Transparent Background", app.new_canvas_dialog.background_transparent.addr)
+        let width = igCalcTextSize("Cancel", nil, false, -1).x * 2
         igBeginGroup()
-        if igButton("OK", vec2(0, 0)):
-            igCloseCurrentPopup()
-            app.new_project($name, app.new_canvas_dialog.size)
+        if igButton("OK", vec2(width, 0)) or igIsKeyPressed_Bool(ImGui_Key_Enter, false):
+            let name_len = name.nimCStrLen()
+            if name_len != 0:
+                igCloseCurrentPopup()
+                app.new_canvas_dialog.name.setLen(name_len)
+                app.new_project($name, app.new_canvas_dialog.size)
         same_line()
-        if igButton("Cancel", vec2(0, 0)):
+        if igButton("Cancel", vec2(width, 0)) or igIsKeyPressed_Bool(ImGui_Key_Escape, false):
+            igCloseCurrentPopup()
+        igEndGroup()
+        igEndPopup()
+
+proc draw_rename_layer_dialog(app: App) =
+    let id = "Rename Layer###rename-layer-dialog"
+    if app.rename_layer_dialog.show:
+        igOpenPopup_Str(id.cstring, ImGui_PopupFlags_None.ImGuiPopupFlags)
+        app.rename_layer_dialog.show = false
+    var center = igGetMainViewport().ImGuiViewport_GetCenter()
+    igSetNextWindowPos(center, ImGui_Cond_Appearing.ImGuiCond, vec2(0.5, 0.5))
+    if igBeginPopupModal(id.cstring, nil, (ImGui_WindowFlags_AlwaysAutoResize).ImGuiWindowFlags):
+        var name = app.rename_layer_dialog.name.cstring
+        igInputText("Layer Name", name, 255, ImGui_InputTextFlags_None.ImGuiInputTextFlags, nil, nil)
+        igBeginGroup()
+        let width = igCalcTextSize("Cancel", nil, false, -1).x * 2
+        if igButton("OK", vec2(width, 0)) or igIsKeyPressed_Bool(ImGui_Key_Enter, false):
+            igCloseCurrentPopup()
+            let project = app.active_project
+            var maybe_layer = project.canvas.get(project.canvas.selected_layer)
+            case maybe_layer
+            of Some(layer):
+                app.rename_layer_dialog.name.setLen(name.nimCStrLen())
+                let new_name = $name
+                if new_name != layer.name:
+                    layer.name = new_name
+                    project.canvas.update(layer)
+                    project.push_canvas()
+            of None: discard
+        same_line()
+        if igButton("Cancel", vec2(width, 0)) or igIsKeyPressed_Bool(ImGui_Key_Escape, false):
             igCloseCurrentPopup()
         igEndGroup()
         igEndPopup()
@@ -709,8 +749,15 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_pare
     if igIsItemHovered(ImGui_HoveredFlags_None.ImguiHoveredFlags):
         factor += 0.2
         if igIsMouseDoubleClicked_Nil(ImGui_MouseButton_Left.ImGuiMouseButton):
-            debugEcho &"double clicked {layer.name}"
-            # TODO do rename layer here
+            app.rename_layer_dialog.show = true
+            app.rename_layer_dialog.name = newStringOfCap(256)
+            app.rename_layer_dialog.name.setLen(0)
+            ## HACK workaround for some bug where pushing an empty string
+            ## into another of zero length causes invalid memory.
+            if layer.name.len > 0:
+                app.rename_layer_dialog.name.add(layer.name)
+            else:
+                app.rename_layer_dialog.name.add('\0')
         elif igIsMouseReleased_Nil(ImGui_MouseButton_Left.ImGuiMouseButton):
             if igIsKeyDown_Nil(ImGui_Mod_Ctrl):
                 project.canvas = multi_select_layer(project.canvas, layer_id)
@@ -1001,6 +1048,7 @@ proc new_app(): App =
     result.checker_sampler = create_checker_sampler()
     result.canvas_sampler = create_canvas_sampler()
     result.new_canvas_dialog.name = newStringOfCap(256)
+    result.new_canvas_dialog.name.setLen(0)
     result.new_canvas_dialog.name.add("New Canvas")
     result.new_canvas_dialog.size = VectorI(x:2000, y:2000)
     result.new_canvas_dialog.background_color = [1.0, 1.0, 1.0]
@@ -1114,6 +1162,7 @@ proc main(): void =
         app.draw_viewports()
         app.draw_layers_list()
         app.draw_new_canvas_dialog()
+        app.draw_rename_layer_dialog()
         app.draw_open_dialog()
         app.draw_save_dialog()
         app.draw_status()
