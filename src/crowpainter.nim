@@ -31,8 +31,6 @@ import image_io
 import option
 import threadpool
 import util
-import option
-import icons
 
 const scroll_zoom_levels = collect(newSeq):
     for x in countup(-28, 20):
