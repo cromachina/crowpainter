@@ -614,11 +614,12 @@ proc draw_viewports(app: App) =
 
 const drag_drop_key = "layer-drag-op"
 
-proc layer_drop_target(app: App, id: string, height: cfloat, operation: proc ()) =
+proc layer_drop_target(app: App, project: Project, id: string, height: cfloat, operation: proc ()) =
     igInvisibleButton(fmt"###layer-drop-{id}".cstring, vec2(-1, height), ImGui_ButtonFlags_None.ImGuiButtonFlags)
     if igBeginDragDropTarget():
         if igAcceptDragDropPayload(drag_drop_key, ImGui_DragDropFlags_None.ImGuiDragDropFlags) != nil:
             operation()
+            project.push_canvas()
             app.drag_layer = None()
         igEndDragDropTarget()
 
@@ -731,22 +732,34 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_pare
 
     # Draw drag drop indicators.
     case app.drag_layer
-    of Some(layer_id):
-        igSetCursorScreenPos(start)
-        igPushStyleVarY(ImGui_StyleVar_ItemSpacing.ImGuiStyleVar, 0)
-        case layer
-        of Group(group):
-            let drop_height = height / 3
-            app.layer_drop_target(fmt"top-{id}", drop_height, () => nil)
-            app.layer_drop_target(fmt"mid-{id}", drop_height, () => nil)
-            app.layer_drop_target(fmt"bot-{id}", drop_height, () => nil)
-        else:
-            let drop_height = height / 2
-            app.layer_drop_target(fmt"top-{id}", drop_height, () => nil)
-            app.layer_drop_target(fmt"bot-{id}", drop_height, () => nil)
-        igPopStyleVar(1)
-        igSetCursorScreenPos(start)
-        igDummy(vec2(-1, height))
+    of Some(drag_layer):
+        let source_layer_id = drag_layer
+        if project.canvas.check_move_valid(source_layer_id, layer_id):
+            igSetCursorScreenPos(start)
+            igPushStyleVarY(ImGui_StyleVar_ItemSpacing.ImGuiStyleVar, 0)
+            case layer
+            of Group(group):
+                let drop_height = height / 3
+                app.layer_drop_target(project, fmt"top-{id}", drop_height, proc () =
+                    project.canvas = project.canvas.move_layers_above(source_layer_id, layer_id)
+                )
+                app.layer_drop_target(project, fmt"mid-{id}", drop_height, proc () =
+                    project.canvas = project.canvas.move_layers_to_group(source_layer_id, layer_id)
+                )
+                app.layer_drop_target(project, fmt"bot-{id}", drop_height, proc () =
+                    project.canvas = project.canvas.move_layers_below(source_layer_id, layer_id)
+                )
+            else:
+                let drop_height = height / 2
+                app.layer_drop_target(project, fmt"top-{id}", drop_height, proc () =
+                    project.canvas = project.canvas.move_layers_above(source_layer_id, layer_id)
+                )
+                app.layer_drop_target(project, fmt"bot-{id}", drop_height, proc () =
+                    project.canvas = project.canvas.move_layers_below(source_layer_id, layer_id)
+                )
+            igPopStyleVar(1)
+            igSetCursorScreenPos(start)
+            igDummy(vec2(-1, height))
     else: discard
 
     drawlist.ImDrawList_ChannelsMerge()

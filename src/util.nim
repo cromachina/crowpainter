@@ -50,6 +50,12 @@ iterator reversed*[T](a: Vec[T]): T {.inline.} =
         yield a[i]
         dec(i)
 
+func reverse*[T](a: Vec[T]): Vec[T] =
+    var res: Vec[T]
+    for x in a.reversed():
+        res = res.add(x)
+    return res
+
 iterator chunks*[T](a: openArray[T], chunk_size: int): tuple[first, last: int] {.inline.} =
     for first in countup(0, a.len, chunk_size):
         yield (first, min(first + chunk_size, a.len) - 1)
