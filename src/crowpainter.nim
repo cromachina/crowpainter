@@ -1,30 +1,34 @@
 import imguin/sdl3_opengl
 import opengl
 import parazoa
+import psutil
+import psutil/common
 import sdl3_nim as sdl
-import bbtree
 
+import std/deques
 import std/locks
 import std/logging
 import std/math
 import std/os
 import std/paths
 import std/sequtils
+import std/sets
 import std/strformat
 import std/strutils
 import std/sugar
+import std/tables
 import std/times
 import std/typedthreads
-import std/tables
-import std/deques
-import std/sets
-import std/with
 import std/unicode
+import std/with
 
+import bbtree
 import blendfuncs
 import canvas
 # import composite
+import icons
 import image_io
+import option
 import threadpool
 import util
 import option
@@ -124,6 +128,13 @@ type
         background_color: array[3, cfloat]
         background_transparent: bool
 
+    StatusInfo = object
+        last_update: float
+        usage_mem: int
+        free_mem: int
+        system_mem: VirtualMemory
+        disk_usage: int
+
     App = ref object
         running = true
         next_project_id = 0.ProjectId
@@ -144,9 +155,11 @@ type
         canvas_sampler: GLuint
         theme: cint
         show_layers = true
+        show_status = true
         opacity_slider: cfloat
         drag_layer: Option[LayerId]
         ephemeral_edit = false
+        status_info: StatusInfo
 
 proc `=destroy`(app: var type(App()[])) =
     app.projects = nil
@@ -178,6 +191,9 @@ proc to_color(r, g, b, a: float): ImU32 =
 
 func `+`(a, b: ImVec2): ImVec2 =
     vec2(a.x + b.x, a.y + b.y)
+
+func `-`(a, b: ImVec2): ImVec2 =
+    vec2(a.x - b.x, a.y - b.y)
 
 func `*`(a: ImVec2, b: float): ImVec2 =
     vec2(a.x * b, a.y * b)
@@ -941,8 +957,52 @@ proc draw_menu_bar(app: App) =
             if igRadioButton_IntPtr("Classic Theme", app.theme.addr, 2):
                 app.set_theme()
             igCheckBox("Show Layers", app.show_layers.addr)
+            igCheckBox("Show Status", app.show_status.addr)
             igEndMenu()
         igEndMainMenuBar()
+
+proc draw_status(app: App) =
+    if app.show_status:
+        if igBeginViewportSideBar("Status", igGetMainViewport(), ImGui_Dir_Down, 30, ImGui_WindowFlags_AlwaysAutoResize.ImGuiWindowFlags):
+            let now = epochTime()
+            if app.status_info.last_update + 1.0 <= now:
+                app.status_info.last_update = now
+                app.status_info.usage_mem = getOccupiedSharedMem()
+                app.status_info.free_mem = getFreeSharedMem()
+                app.status_info.system_mem = psutil.virtual_memory()
+            let current_usage = app.status_info.usage_mem.float
+            let total_mem = app.status_info.system_mem.total.float
+            let usage_prop = current_usage / total_mem
+            let free_prop = app.status_info.free_mem.float / total_mem
+            let sys_prop = (app.status_info.system_mem.used.float) / total_mem
+            igText("Memory (Res)")
+            same_line()
+            let size = vec2(150, 20)
+            let start = igGetCursorScreenPos()
+            igDummy(size)
+            let drawlist = igGetWindowDrawList()
+            let style = igGetStyle()
+            let rounding = 1.0
+            let rect_min = igGetItemRectMin()
+            let rect_max = igGetItemRectMax()
+            let bg_color = igGetStyleColorVec4(ImGui_Col_FrameBg.ImGuiCol)[]
+            let usage_color = igGetStyleColorVec4(ImGui_Col_ButtonHovered.ImGuiCol)[]
+            let free_color = igGetStyleColorVec4(ImGui_Col_FrameBgActive.ImGuiCol)[]
+            let sys_color = igGetStyleColorVec4(ImGui_Col_FrameBgHovered.ImGuiCol)[]
+            let sys_val = sys_prop - free_prop - usage_prop
+            drawlist.ImDrawList_AddRectFilled(rect_min, rect_max, to_color(bg_color), rounding, ImDrawFlags_None.ImDrawFlags)
+            drawlist.ImDrawList_AddRectFilled(rect_min, rect_max - vec2(size.x * (1 - (free_prop + usage_prop)), 0), to_color(free_color), rounding, ImDrawFlags_RoundCornersAll.ImDrawFlags)
+            drawlist.ImDrawList_AddRectFilled(rect_min, rect_max - vec2(size.x * (1 - usage_prop), 0), to_color(usage_color), rounding, ImDrawFlags_RoundCornersAll.ImDrawFlags)
+            drawlist.ImDrawList_AddRectFilled(rect_min + vec2(size.x * (1 - (sys_val)), 0), rect_max, to_color(sys_color), rounding, ImDrawFlags_RoundCornersAll.ImDrawFlags)
+            igSetCursorScreenPos(start)
+            igText(fmt"{(usage_prop * 100).int}%% ({(free_prop * 100).int}%%)".cstring)
+            igSetCursorScreenPos(start)
+            igTextAligned(1.0, size.x, fmt"{(sys_val * 100).int}%%".cstring)
+            igSetCursorScreenPos(start)
+            igDummy(size)
+            same_line()
+            igText("System")
+        igEnd()
 
 proc new_app(): App =
     result.new
@@ -1067,9 +1127,7 @@ proc main(): void =
         app.draw_new_canvas_dialog()
         app.draw_open_dialog()
         app.draw_save_dialog()
-
-        # let style = igGetStyle()
-        # igShowStyleEditor(style)
+        app.draw_status()
 
         if igIsMouseReleased_Nil(ImGui_MouseButton_Left.ImGuiMouseButton):
             app.drag_layer = None()
