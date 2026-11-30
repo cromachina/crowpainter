@@ -596,10 +596,12 @@ proc close_viewport(app: App, viewport: Viewport) =
 
 proc draw_viewports(app: App) =
     var to_close: seq[Viewport]
+    igPushID_Str("viewports")
     for viewport in app.viewports.mvalues:
         app.draw_viewport(viewport)
         if not viewport.is_open:
             to_close.add(viewport)
+    igPopId()
     for viewport in to_close:
         app.close_viewport(viewport)
 
