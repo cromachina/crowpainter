@@ -533,7 +533,8 @@ proc draw_new_canvas_dialog(app: App) =
     var center = igGetMainViewport().ImGuiViewport_GetCenter()
     igSetNextWindowPos(center, ImGui_Cond_Appearing.ImGuiCond, vec2(0.5, 0.5))
     if igBeginPopupModal(id.cstring, nil, (ImGui_WindowFlags_AlwaysAutoResize).ImGuiWindowFlags):
-        igInputText("File Name", app.new_canvas_dialog.name.cstring, app.new_canvas_dialog.name.len().csize_t, ImGui_InputTextFlags_None.ImGuiInputTextFlags, nil, nil)
+        var name = app.new_canvas_dialog.name.cstring
+        igInputText("File Name", name, app.new_canvas_dialog.name.capacity().csize_t, ImGui_InputTextFlags_None.ImGuiInputTextFlags, nil, nil)
         igInputInt("Width", cast[ptr cint](app.new_canvas_dialog.size.x.addr), 10, 100, ImGui_InputTextFlags_CharsDecimal.ImGuiInputTextFlags)
         igInputInt("Height", cast[ptr cint](app.new_canvas_dialog.size.y.addr), 10, 100, ImGui_InputTextFlags_CharsDecimal.ImGuiInputTextFlags)
         igColorEdit3("Background", app.new_canvas_dialog.background_color, ImGui_ColorEditFlags_NoInputs.ImGuiColorEditFlags)
@@ -541,7 +542,7 @@ proc draw_new_canvas_dialog(app: App) =
         igBeginGroup()
         if igButton("OK", vec2(0, 0)):
             igCloseCurrentPopup()
-            app.new_project(app.new_canvas_dialog.name, app.new_canvas_dialog.size)
+            app.new_project($name, app.new_canvas_dialog.size)
         same_line()
         if igButton("Cancel", vec2(0, 0)):
             igCloseCurrentPopup()
@@ -553,6 +554,7 @@ func get_zoom_factor(level: int): float =
 
 proc draw_viewport(app: App, viewport: Viewport) =
     let project = app.projects[viewport.project_id]
+    igSetNextWindowSize(vec2(400, 400), ImGui_Cond_Once.ImGuiCond)
     if igBegin(fmt"{project.file_path}###{viewport.id.int}".cstring, viewport.is_open.addr, (ImGui_WindowFlags_None).ImGuiWindowFlags):
         let
             canvas = project.get_current_canvas()
@@ -947,8 +949,8 @@ proc new_app(): App =
     set_checker_texture(result.checker_texture, 0.4, 0.6)
     result.checker_sampler = create_checker_sampler()
     result.canvas_sampler = create_canvas_sampler()
-    result.new_canvas_dialog.name = newString(256)
-    copy_into(result.new_canvas_dialog.name, "New Canvas")
+    result.new_canvas_dialog.name = newStringOfCap(256)
+    result.new_canvas_dialog.name.add("New Canvas")
     result.new_canvas_dialog.size = VectorI(x:2000, y:2000)
     result.new_canvas_dialog.background_color = [1.0, 1.0, 1.0]
     result.new_canvas_dialog.background_transparent = false
