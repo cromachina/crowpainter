@@ -284,17 +284,17 @@ func keep_keys[K, V](m: Map[K, V], keys: Set[K]): Map[K, V] =
 
 # TODO If this ends up being a bottleneck, replace with ref counted values.
 func cleanup_references(canvas: Canvas): Canvas =
-    var res = canvas
-    res.layer_lookup = keep_keys(res.layer_lookup, get_referenced_layers(res))
-    res.frame_lookup = keep_keys(res.frame_lookup, get_referenced_frames(res))
-    res.mask_frame_lookup = keep_keys(res.mask_frame_lookup, get_referenced_mask_frames(res))
-    return res
+    var canvas = canvas
+    canvas.layer_lookup = keep_keys(canvas.layer_lookup, get_referenced_layers(canvas))
+    canvas.frame_lookup = keep_keys(canvas.frame_lookup, get_referenced_frames(canvas))
+    canvas.mask_frame_lookup = keep_keys(canvas.mask_frame_lookup, get_referenced_mask_frames(canvas))
+    return canvas
 
 func update_parent_links*(canvas: Canvas, target_layer_id: LayerId): Canvas =
     ## Update the parent Group's links to its first and last children of the given child layer.
-    var res = canvas
-    let target_layer = res.get(target_layer_id)
-    var maybe_parent = res.get(target_layer.parent_layer)
+    var canvas = canvas
+    let target_layer = canvas.get(target_layer_id)
+    var maybe_parent = canvas.get(target_layer.parent_layer)
     case maybe_parent
     of Some(parent_layer):
         case parent_layer
@@ -303,39 +303,39 @@ func update_parent_links*(canvas: Canvas, target_layer_id: LayerId): Canvas =
                 group.last_layer = some(target_layer_id)
             if target_layer.prev_layer.is_none:
                 group.first_layer = some(target_layer_id)
-            res.update(parent_layer)
+            canvas.update(parent_layer)
         else:
             assert(false, "Parent layer cannot be Raster")
     of None:
         if target_layer.next_layer.is_none:
-            res.last_layer = some(target_layer_id)
+            canvas.last_layer = some(target_layer_id)
         if target_layer.prev_layer.is_none:
-            res.first_layer = some(target_layer_id)
-    return res
+            canvas.first_layer = some(target_layer_id)
+    return canvas
 
 func insert_layer(canvas: Canvas, target_layer_id: LayerId, inserting_layer: Layer,
         next_layer_getter: type(get_next_layer),
         prev_layer_getter: type(get_prev_layer),
         next_layer_setter: type(set_next_layer),
         prev_layer_setter: type(set_prev_layer)): Canvas =
-    var res = canvas
+    var canvas = canvas
     var inserting_layer = inserting_layer
-    var target_layer = res.get(target_layer_id)
-    var maybe_neighbor_layer = res.get(get_next_layer(target_layer))
+    var target_layer = canvas.get(target_layer_id)
+    var maybe_neighbor_layer = canvas.get(get_next_layer(target_layer))
     case maybe_neighbor_layer
     of Some(neighbor_layer):
         prev_layer_setter(neighbor_layer, some(inserting_layer.id))
         next_layer_setter(inserting_layer, some(neighbor_layer.id))
-        res.update(neighbor_layer)
+        canvas.update(neighbor_layer)
     of None:
         let val: Option[LayerId] = None()
         next_layer_setter(inserting_layer, val)
     next_layer_setter(target_layer, some(inserting_layer.id))
     prev_layer_setter(inserting_layer, some(target_layer.id))
     inserting_layer.parent_layer = target_layer.parent_layer
-    res.update(target_layer)
-    res.update(inserting_layer)
-    return update_parent_links(res, inserting_layer.id)
+    canvas.update(target_layer)
+    canvas.update(inserting_layer)
+    return update_parent_links(canvas, inserting_layer.id)
 
 func insert_layer_after(canvas: Canvas, target_layer_id: LayerId, inserting_layer: Layer): Canvas =
     ## Insert a layer after the target layer.
@@ -347,90 +347,90 @@ func insert_layer_before(canvas: Canvas, target_layer_id: LayerId, inserting_lay
 
 func insert_into_group*(canvas: Canvas, target_layer_id: LayerId, inserting_layer: Layer): Canvas =
     ## Insert a layer into the target group in the last position.
-    var res = canvas
-    var target_layer = res.get(target_layer_id)
+    var canvas = canvas
+    var target_layer = canvas.get(target_layer_id)
     case target_layer
     of Group(group):
         case group.last_layer
         of Some(last_layer):
-            res = insert_layer_after(res, last_layer, inserting_layer)
+            canvas = insert_layer_after(canvas, last_layer, inserting_layer)
         of None:
             group.last_layer = some(inserting_layer.id)
             group.first_layer = some(inserting_layer.id)
             var inserting_layer = inserting_layer
             inserting_layer.parent_layer = some(target_layer_id)
-            res.update(target_layer)
-            res.update(inserting_layer)
+            canvas.update(target_layer)
+            canvas.update(inserting_layer)
     of Raster:
         # How did this happen? Just insert after.
-        res = insert_layer_after(canvas, target_layer_id, inserting_layer)
-    return res
+        canvas = insert_layer_after(canvas, target_layer_id, inserting_layer)
+    return canvas
 
 func insert_new_to_selected_layer*(canvas: Canvas, inserting_layer: Layer): Canvas =
     ## Insert a new layer to the selected layer position.
     ## If the selected layer is a group, then it is placed at the last position (top).
     ## If the selected layer is a raster, then it is placed after the selected layer.
     ## The inserted layer becomes the new selected layer.
-    var res = canvas
-    case res.selected_layer
+    var canvas = canvas
+    case canvas.selected_layer
     of Some(selected_layer_id):
-        case res.get(selected_layer_id)
+        case canvas.get(selected_layer_id)
         of Group:
-            res = insert_into_group(res, selected_layer_id, inserting_layer)
+            canvas = insert_into_group(canvas, selected_layer_id, inserting_layer)
         of Raster:
-            res = insert_layer_after(res, selected_layer_id, inserting_layer)
+            canvas = insert_layer_after(canvas, selected_layer_id, inserting_layer)
     # In the "no selection" case, there are also no layers.
     of None:
-        case res.last_layer
+        case canvas.last_layer
         # Something weird happened, there is no selection but layers do exist.
         # Try to insert after the last layer.
         of Some(last_layer_id):
-            res = insert_layer_after(res, last_layer_id, inserting_layer)
+            canvas = insert_layer_after(canvas, last_layer_id, inserting_layer)
         of None:
-            res.last_layer = some(inserting_layer.id)
-            res.first_layer = some(inserting_layer.id)
-    res.selected_layer = some(inserting_layer.id)
-    res.multi_selected_layers = parazoa.toSet([inserting_layer.id])
-    return res
+            canvas.last_layer = some(inserting_layer.id)
+            canvas.first_layer = some(inserting_layer.id)
+    canvas.selected_layer = some(inserting_layer.id)
+    canvas.multi_selected_layers = parazoa.toSet([inserting_layer.id])
+    return canvas
 
 func unlink_layer(canvas: Canvas, target_layer_id: LayerId): Canvas =
     # Removes the linkage of a layer from other layers.
-    var res = canvas
-    var layer = res.get(target_layer_id)
-    var maybe_next = res.get(layer.next_layer)
+    var canvas = canvas
+    var layer = canvas.get(target_layer_id)
+    var maybe_next = canvas.get(layer.next_layer)
     case maybe_next
     of Some(next_layer):
         next_layer.prev_layer = layer.prev_layer
-        res.update(next_layer)
+        canvas.update(next_layer)
     of None:
-        var maybe_parent = res.get(layer.parent_layer)
+        var maybe_parent = canvas.get(layer.parent_layer)
         case maybe_parent
         of Some(parent):
             case parent
             of Group(group):
                 group.last_layer = layer.prev_layer
-                res.update(parent)
+                canvas.update(parent)
             else: discard
         of None:
-            res.last_layer = layer.prev_layer
+            canvas.last_layer = layer.prev_layer
 
-    var maybe_prev = res.get(layer.prev_layer)
+    var maybe_prev = canvas.get(layer.prev_layer)
     case maybe_prev
     of Some(prev_layer):
         prev_layer.next_layer = layer.next_layer
-        res.update(prev_layer)
+        canvas.update(prev_layer)
     of None:
-        var maybe_parent = res.get(layer.parent_layer)
+        var maybe_parent = canvas.get(layer.parent_layer)
         case maybe_parent
         of Some(parent):
             case parent
             of Group(group):
                 group.first_layer = layer.next_layer
-                res.update(parent)
+                canvas.update(parent)
             else: discard
         of None:
-            res.first_layer = layer.next_layer
-    return res
+            canvas.first_layer = layer.next_layer
+    return canvas
 
 func find_selected_ancenstor(canvas: Canvas, target_layer_id: LayerId): LayerId =
     var current = target_layer_id
@@ -494,27 +494,27 @@ func get_next_available_selection(canvas: Canvas, layers: Vec[LayerId]): Option[
 
 func delete_layers*(canvas: Canvas): Canvas =
     # Unlink all selected layers and cleanup references.
-    var res = canvas
-    let sorted_layers = sorted_selection(res)
-    let next_selection = get_next_available_selection(res, sorted_layers)
+    var canvas = canvas
+    let sorted_layers = sorted_selection(canvas)
+    let next_selection = get_next_available_selection(canvas, sorted_layers)
     for layer in sorted_layers:
-        res = unlink_layer(res, layer)
-    res.selected_layer = next_selection
+        canvas = unlink_layer(canvas, layer)
+    canvas.selected_layer = next_selection
     case next_selection
     of Some(next_selection):
-        res.multi_selected_layers = parazoa.toSet([next_selection])
+        canvas.multi_selected_layers = parazoa.toSet([next_selection])
     of None:
-        res.multi_selected_layers = parazoa.toSet[LayerId]([])
-    return cleanup_references(res)
+        canvas.multi_selected_layers = parazoa.toSet[LayerId]([])
+    return cleanup_references(canvas)
 
 func move_layers*(canvas: Canvas, target_layer_id: LayerId, insert_op: ((Canvas, LayerId, Layer) {.noSideEffect.} -> Canvas)): Canvas =
-    var res = canvas
-    let sorted_layers = sorted_selection(res)
+    var canvas = canvas
+    let sorted_layers = sorted_selection(canvas)
     for layer_id in sorted_layers:
-        let layer = res.get(layer_id)
-        res = unlink_layer(res, layer_id)
-        res = insert_op(res, target_layer_id, layer)
-    return res
+        let layer = canvas.get(layer_id)
+        canvas = unlink_layer(canvas, layer_id)
+        canvas = insert_op(canvas, target_layer_id, layer)
+    return canvas
 
 func move_layers_to_group*(canvas: Canvas, target_layer_id: LayerId): Canvas =
     ## Move the current selection into a target group.
@@ -531,54 +531,54 @@ func move_layers_below*(canvas: Canvas, source_layer_id, target_layer_id: LayerI
 func check_move_valid() = discard
 
 func new_layer*(canvas: Canvas): Canvas =
-    var res = canvas
+    var canvas = canvas
     let frame = ColorFrame(
-        id: res.next_frame_id,
+        id: canvas.next_frame_id,
         data: new_tile_array[ColorPixelArray](canvas.size),
     )
     var layer = Raster(frames: singleton(0.TimelinePos, frame.id))
-    layer.id = res.next_layer_id
+    layer.id = canvas.next_layer_id
     layer.name = fmt"Layer {layer.id.int}"
-    res.next_frame_id += 1.FrameId
-    res.next_layer_id += 1.LayerId
-    res.frame_lookup = res.frame_lookup.add(frame.id, frame)
-    res.layer_lookup = res.layer_lookup.add(layer.id, layer)
-    res.selected_frame = Some(val: frame.id)
-    return insert_new_to_selected_layer(res, layer)
+    canvas.next_frame_id += 1.FrameId
+    canvas.next_layer_id += 1.LayerId
+    canvas.frame_lookup = canvas.frame_lookup.add(frame.id, frame)
+    canvas.layer_lookup = canvas.layer_lookup.add(layer.id, layer)
+    canvas.selected_frame = Some(val: frame.id)
+    return insert_new_to_selected_layer(canvas, layer)
 
 func new_group*(canvas: Canvas): Canvas =
-    var res = canvas
+    var canvas = canvas
     let frame = ColorFrame(
-        id: res.next_frame_id,
+        id: canvas.next_frame_id,
         data: new_tile_array[ColorPixelArray](canvas.size),
     )
     var layer = Group(group: GroupObj(temp: new_tile_array[ColorPixelArray](canvas.size)))
-    layer.id = res.next_layer_id
+    layer.id = canvas.next_layer_id
     layer.name = fmt"Group {layer.id.int}"
-    res.next_frame_id += 1.FrameId
-    res.next_layer_id += 1.LayerId
-    res.frame_lookup = res.frame_lookup.add(frame.id, frame)
-    res.layer_lookup = res.layer_lookup.add(layer.id, layer)
-    res.selected_frame = Some(val: frame.id)
-    return insert_new_to_selected_layer(res, layer)
+    canvas.next_frame_id += 1.FrameId
+    canvas.next_layer_id += 1.LayerId
+    canvas.frame_lookup = canvas.frame_lookup.add(frame.id, frame)
+    canvas.layer_lookup = canvas.layer_lookup.add(layer.id, layer)
+    canvas.selected_frame = Some(val: frame.id)
+    return insert_new_to_selected_layer(canvas, layer)
 
 func new_blank_canvas*(size: VectorI): Canvas =
     new_layer(Canvas(size: size))
 
 func single_select_layer*(canvas: Canvas, layer_id: LayerId): Canvas =
-    var res = canvas
-    res.selected_layer = some(layer_id)
-    res.multi_selected_layers = parazoa.toSet([layer_id])
-    return res
+    var canvas = canvas
+    canvas.selected_layer = some(layer_id)
+    canvas.multi_selected_layers = parazoa.toSet([layer_id])
+    return canvas
 
 func range_select_layer*(canvas: Canvas, layer_id: LayerId): Canvas =
-    var res = canvas
-    case res.selected_layer
+    var canvas = canvas
+    case canvas.selected_layer
     of Some(selected_layer_id):
         if selected_layer_id == layer_id:
-            res.multi_selected_layers = parazoa.toSet([layer_id])
+            canvas.multi_selected_layers = parazoa.toSet([layer_id])
         else:
-            res.multi_selected_layers = parazoa.toSet([selected_layer_id, layer_id])
+            canvas.multi_selected_layers = parazoa.toSet([selected_layer_id, layer_id])
             var collecting = false
             for other_layer in view_order_layers_iter(canvas):
                 if other_layer.id == selected_layer_id or other_layer.id == layer_id:
@@ -586,11 +586,11 @@ func range_select_layer*(canvas: Canvas, layer_id: LayerId): Canvas =
                     if collecting == false:
                         break
                 if collecting:
-                    res.multi_selected_layers = res.multi_selected_layers.incl(other_layer.id)
+                    canvas.multi_selected_layers = canvas.multi_selected_layers.incl(other_layer.id)
     of None:
-        res.selected_layer = some(layer_id)
-        res.multi_selected_layers = parazoa.toSet([layer_id])
-    return res
+        canvas.selected_layer = some(layer_id)
+        canvas.multi_selected_layers = parazoa.toSet([layer_id])
+    return canvas
 
 func next_nearest_selection(canvas: Canvas, layer_id: LayerId): Option[LayerId] =
     if canvas.multi_selected_layers.len <= 1:
@@ -605,40 +605,40 @@ func next_nearest_selection(canvas: Canvas, layer_id: LayerId): Option[LayerId] 
         return some(sorted[index + 1])
 
 func multi_select_layer*(canvas: Canvas, layer_id: LayerId): Canvas =
-    var res = canvas
-    if layer_id in res.multi_selected_layers:
-        if some(layer_id) == res.selected_layer:
-            res.selected_layer = next_nearest_selection(res, layer_id)
-        res.multi_selected_layers = res.multi_selected_layers.excl(layer_id)
+    var canvas = canvas
+    if layer_id in canvas.multi_selected_layers:
+        if some(layer_id) == canvas.selected_layer:
+            canvas.selected_layer = next_nearest_selection(canvas, layer_id)
+        canvas.multi_selected_layers = canvas.multi_selected_layers.excl(layer_id)
     else:
-        res.multi_selected_layers = res.multi_selected_layers.incl(layer_id)
-        if res.selected_layer.is_none():
-            res.selected_layer = some(layer_id)
-    return res
+        canvas.multi_selected_layers = canvas.multi_selected_layers.incl(layer_id)
+        if canvas.selected_layer.is_none():
+            canvas.selected_layer = some(layer_id)
+    return canvas
 
 func set_blend_mode*(canvas: Canvas, mode: BlendMode): Canvas =
-    var res = canvas
-    for layer_id in res.multi_selected_layers:
-        var layer = res.get(layer_id)
+    var canvas = canvas
+    for layer_id in canvas.multi_selected_layers:
+        var layer = canvas.get(layer_id)
         if mode == BlendMode.Pass and not layer.is_group():
             continue
         layer.blend_mode = mode
-        res.update(layer)
-    return res
+        canvas.update(layer)
+    return canvas
 
 template def_toggle_property(prop_name: untyped): untyped =
     func `toggle prop_name`*(canvas: Canvas): Canvas =
-        var res = canvas
-        case res.selected_layer
+        var canvas = canvas
+        case canvas.selected_layer
         of Some(selected_layer_id):
-            let selected_layer = res.get(selected_layer_id)
+            let selected_layer = canvas.get(selected_layer_id)
             let value = not selected_layer.prop_name
-            for layer_id in res.multi_selected_layers:
-                var layer = res.get(layer_id)
+            for layer_id in canvas.multi_selected_layers:
+                var layer = canvas.get(layer_id)
                 layer.prop_name = value
-                res.update(layer)
+                canvas.update(layer)
         else: discard
-        return res
+        return canvas
 
 def_toggle_property(clipping)
 def_toggle_property(lock_alpha)
