@@ -101,6 +101,7 @@ type
         file_path: Path
         saved_to_disk: bool = false
         states: Deque[Canvas]
+        canvas: Canvas
         current_index: int = 0
         next_id = 0.CanvasChangeId
         saved_id: Option[CanvasChangeId]
@@ -431,30 +432,23 @@ proc resize_texture(composite_data: CompositeData, pixel_size: VectorI) =
     glBindBuffer(GL_PIXEL_UNPACK_BUFFER, composite_data.pbo)
     glBufferData(GL_PIXEL_UNPACK_BUFFER, pixel_size.x * pixel_size.y * 4, nil, GL_STREAM_DRAW)
 
-func get_current_canvas(project: Project): Canvas =
-    project.states[project.current_index]
-
 func is_saved(project: Project): bool =
-    project.saved_id == some(project.get_current_canvas().change_id)
+    project.saved_id == some(project.canvas.change_id)
 
 func set_saved(project: Project) =
-    project.saved_id = some(project.get_current_canvas().change_id)
+    project.saved_id = some(project.canvas.change_id)
 
-func push_canvas(project: Project, canvas: Canvas, stack_limit: int = 100) =
-    var canvas = canvas
-    canvas.change_id = project.next_id
+func push_canvas(project: Project, stack_limit: int = 100) =
+    project.canvas.change_id = project.next_id
     project.next_id += 1
     if project.states.len > 0:
         let last_index = project.states.len - 1
         if project.current_index < last_index:
             project.states.shrink(fromLast = last_index - project.current_index)
-    project.states.addLast(canvas)
+    project.states.addLast(project.canvas)
     if project.states.len > stack_limit:
         project.states.shrink(fromFirst = project.states.len() - stack_limit)
     project.current_index = project.states.len() - 1
-
-func replace_current_canvas(project: Project, canvas: Canvas) =
-    project.states[project.current_index] = canvas
 
 func get_next_viewport_id(app: App): ViewportId =
     result = app.next_viewport_id
@@ -465,8 +459,8 @@ func get_next_project_id(app: App): ProjectId =
     app.next_project_id += 1
 
 proc new_project(app: App, name: string, pixel_size: VectorI) =
-    let canvas = new_blank_canvas(pixel_size)
     var project = new Project
+    project.canvas = new_blank_canvas(pixel_size)
     var viewport = new Viewport
     var composite = new CompositeData
     composite.composite = new_tile_array[ColorPixelArray](pixel_size)
@@ -479,7 +473,6 @@ proc new_project(app: App, name: string, pixel_size: VectorI) =
     project.id = app.get_next_project_id()
     viewport.project_id = project.id
     project.file_path = Path(name)
-    project.push_canvas(canvas)
     project.viewports.incl(viewport.id)
     project.composites = project.composites.add(0.TimelinePos, composite)
     app.projects[project.id] = project
@@ -490,7 +483,8 @@ func do_canvas_operation(app: App, operation: proc (canvas: Canvas): Canvas {.no
     var project = app.active_project
     if project.isNil:
         return
-    project.push_canvas(operation(project.get_current_canvas()))
+    project.push_canvas()
+    project.canvas = operation(project.canvas)
 
 func new_layer(app: App) =
     app.do_canvas_operation(canvas.new_layer)
@@ -571,12 +565,11 @@ proc draw_viewport(app: App, viewport: Viewport) =
     igSetNextWindowSize(vec2(400, 400), ImGui_Cond_Once.ImGuiCond)
     if igBegin(fmt"{project.file_path}###{viewport.id.int}".cstring, viewport.is_open.addr, (ImGui_WindowFlags_None).ImGuiWindowFlags):
         let
-            canvas = project.get_current_canvas()
             win_center = igGetWindowPos() + igGetWindowSize() * 0.5
             scale = get_zoom_factor(viewport.zoom_level)
             angle = viewport.rotation
             offset = igImTrunc_Vec2(win_center + viewport.position)
-            canvas_size = igImTrunc_Vec2(vec2(canvas.size) * scale)
+            canvas_size = igImTrunc_Vec2(vec2(project.canvas.size) * scale)
             composite = project.composites.get(project.timeline_pos)
         case composite
         of Some(comp):
@@ -630,8 +623,7 @@ proc layer_drop_target(app: App, id: string, height: cfloat, operation: proc ())
         igEndDragDropTarget()
 
 proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_parent: bool = true, depth: int = 0) =
-    var canvas = project.get_current_canvas()
-    var layer = canvas.get(layer_id)
+    var layer = project.canvas.get(layer_id)
     let id = layer.id.int
     let button_flags = ImGui_ButtonFlags_PressedOnClick
     let indent = 20.0 * depth.cfloat
@@ -641,7 +633,7 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_pare
     let spacing = style[].ItemInnerSpacing
     var start = igGetCursorScreenPos()
     let drawlist = igGetWindowDrawList()
-    var is_selected_layer = case canvas.selected_layer
+    var is_selected_layer = case project.canvas.selected_layer
         of Some(sel_layer_id):
             sel_layer_id == layer_id
         else: false
@@ -658,8 +650,7 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_pare
     igPushID_Int(layer_id.cint)
     if toggle_button(icon, "", active_visible):
         layer.visible = not layer.visible
-        canvas.update(layer)
-        project.replace_current_canvas(canvas)
+        project.canvas.update(layer)
     igPopID()
 
     igText(if is_selected_layer: ICON_PENCIL.glyph else: "".cstring)
@@ -671,8 +662,7 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_pare
         let arrow_dir = if group.open: ImGui_Dir_Down else: ImGuiDir_Right
         if igArrowButton(fmt"###group-open-{id}".cstring, arrow_dir.ImGuiDir):
             group.open = not group.open
-            canvas.update(layer)
-            project.replace_current_canvas(canvas)
+            project.canvas.update(layer)
     else:
         igDummy(vec2(20, -1))
     same_line()
@@ -711,7 +701,7 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_pare
 
     # Draw background
     var factor = 0.0
-    if layer_id in canvas.multi_selected_layers:
+    if layer_id in project.canvas.multi_selected_layers:
         factor += 0.3
     if is_selected_layer:
         factor += 0.3
@@ -722,12 +712,11 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_pare
             # TODO do rename layer here
         elif igIsMouseReleased_Nil(ImGui_MouseButton_Left.ImGuiMouseButton):
             if igIsKeyDown_Nil(ImGui_Mod_Ctrl):
-                canvas = multi_select_layer(canvas, layer_id)
+                project.canvas = multi_select_layer(project.canvas, layer_id)
             elif igIsKeyDown_Nil(ImGui_Mod_Shift):
-                canvas = range_select_layer(canvas, layer_id)
+                project.canvas = range_select_layer(project.canvas, layer_id)
             else:
-                canvas = single_select_layer(canvas, layer_id)
-            project.replace_current_canvas(canvas)
+                project.canvas = single_select_layer(project.canvas, layer_id)
         if igIsMouseDown_Nil(ImGui_MouseButton_Left.ImGuiMouseButton):
             factor += 0.2
     var rect_min = igGetItemRectMin()
@@ -735,7 +724,7 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_pare
     let rect_max = igGetItemRectMax()
     var color = igImLerp_Vec4(igGetStyleColorVec4(ImGui_Col_FrameBg.ImGuiCol)[], igGetStyleColorVec4(ImGui_Col_FrameBgActive.ImGuiCol)[], factor)
     drawlist.ImDrawList_AddRectFilled(rect_min, rect_max, to_color(color), rounding, ImDrawFlags_None.ImDrawFlags)
-    if layer_id in canvas.multi_selected_layers:
+    if layer_id in project.canvas.multi_selected_layers:
         let border_factor = if is_selected_layer: 1.0 else: 0.25
         let border_color = igImLerp_Vec4(color, igGetStyleColorVec4(ImGui_Col_ButtonHovered.ImGuiCol)[], border_factor)
         drawlist.ImDrawList_AddRect(rect_min, rect_max, to_color(border_color), rounding, border_size, ImDrawFlags_None.ImDrawFlags)
@@ -765,29 +754,18 @@ proc draw_layer_item(app: App, project: Project, layer_id: LayerId, visible_pare
     case layer
     of Group(group):
         if group.open:
-            for layer in view_order_group_layers_iter(canvas, group):
+            for layer in view_order_group_layers_iter(project.canvas, group):
                 draw_layer_item(app, project, layer.id, active_visible, depth + 1)
     else: discard
 
 func get_current_layer(project: Project): tuple[layer: Layer, valid: bool] =
     if project == nil:
         return (Layer(), false)
-    var canvas = project.get_current_canvas()
-    case canvas.selected_layer
+    case project.canvas.selected_layer
     of Some(layer_id):
-        return (canvas.get(layer_id), true)
+        return (project.canvas.get(layer_id), true)
     of None:
         return (Layer(), false)
-
-func push_layer_update(project: Project, layer: Layer) =
-    var canvas = project.get_current_canvas()
-    canvas.update(layer)
-    project.push_canvas(canvas)
-
-func replace_current_layer(project: Project, layer: Layer) =
-    var canvas = project.get_current_canvas()
-    canvas.update(layer)
-    project.replace_current_canvas(canvas)
 
 proc draw_layer_edit_panel(app: App) =
     let project = app.active_project
@@ -815,10 +793,11 @@ proc draw_layer_edit_panel(app: App) =
     if igSliderFloat("Opacity", app.opacity_slider.addr, 0, 100, "%.0f", ImGui_SliderFlags_AlwaysClamp.ImGuiSliderFlags):
         layer.opacity = view_to_opacity(app.opacity_slider.float)
         if app.ephemeral_edit:
-            project.replace_current_layer(layer)
+            project.canvas.update(layer)
     if igIsItemActivated():
         app.ephemeral_edit = true
-        project.push_layer_update(layer)
+        project.canvas.update(layer)
+        project.push_canvas()
     if igIsItemDeactivatedAfterEdit():
         app.ephemeral_edit = false
 
@@ -881,8 +860,7 @@ proc draw_layers_list(app: App) =
             if igBeginChild_Str("###layers-list", vec2(0, 0), ImGui_ChildFlags_None.ImGuiChildFlags, ImGui_WindowFlags_None.ImGuiWindowFlags):
                 let project = app.active_project
                 if not project.isNil:
-                    let canvas = project.get_current_canvas()
-                    for layer in view_order_group_layers_iter(canvas):
+                    for layer in view_order_group_layers_iter(project.canvas):
                         draw_layer_item(app, project, layer.id)
             igEndChild()
         igEnd()
