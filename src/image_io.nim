@@ -24,7 +24,6 @@ var stbi_write_force_png_filter:cint
 proc stbi_write_png(filename: cstring, w, h, comp: cint, data: pointer, stride_in_bytes: cint): cint
 proc stbi_write_bmp(filename: cstring, w, h, comp: cint, data: pointer): cint
 proc stbi_write_tga(filename: cstring, w, h, comp: cint, data: pointer): cint
-proc stbi_write_hdr(filename: cstring, w, h, comp: cint, data: ptr cfloat): cint
 proc stbi_write_jpg(filename: cstring, w, h, comp: cint, data: pointer, quality: cint): cint
 
 {.pop.}
@@ -92,7 +91,8 @@ proc write_png*(filename: string, width, height, channels: int, data: seq[byte],
 proc write_bmp*(filename: string, width, height, channels: int, data: seq[byte]): bool =
     stbi_write_bmp(filename, width.cint, height.cint, channels.cint, data[0].unsafeAddr).bool
 
-proc write_tga*(filename: string, width, height, channels: int, data: seq[byte]): bool =
+proc write_tga*(filename: string, width, height, channels: int, data: seq[byte], use_rle: bool = true): bool =
+    stbi_write_tga_with_rle = use_rle.cint
     stbi_write_tga(filename, width.cint, height.cint, channels.cint, data[0].unsafeAddr).bool
 
 proc write_jpg*(filename: string, width, height, channels: int, data: seq[byte], quality: int = 90): bool =
@@ -104,8 +104,8 @@ proc write_png*[T](image: T, filename: string, compression_level:int = 8, png_fi
 proc write_bmp*[T](image: T, filename: string): bool =
     write_bmp(filename, image.size.x, image.size.y, get_channels(T), cast[seq[byte]](image.data[]))
 
-proc write_tga*[T](image: T, filename: string): bool =
-    write_tga(filename, image.size.x, image.size.y, get_channels(T), cast[seq[byte]](image.data[]))
+proc write_tga*[T](image: T, filename: string, use_rle: bool = true): bool =
+    write_tga(filename, image.size.x, image.size.y, get_channels(T), cast[seq[byte]](image.data[]), use_rle)
 
 proc write_jpg*[T](image: T, filename: string, quality: int = 90): bool =
     write_jpg(filename, image.size.x, image.size.y, get_channels(T), cast[seq[byte]](image.data[]), quality)

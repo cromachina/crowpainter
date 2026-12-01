@@ -82,7 +82,7 @@ type
             group*: GroupObj
 
     Canvas* = object
-        next_layer_id* = 0.LayerId
+        next_layer_id* = 1.LayerId
         next_frame_id* = 0.FrameId
         # Composite order.
         first_layer*: Option[LayerId]
@@ -171,15 +171,6 @@ func get_first_layer(group: GroupObj): Option[LayerId] =
     group.first_layer
 func get_last_layer(group: GroupObj): Option[LayerId] =
     group.last_layer
-
-func set_next_layer(layer: var Layer, layer_id: Option[LayerId]) =
-    layer.next_layer = layer_id
-func set_prev_layer(layer: var Layer, layer_id: Option[LayerId]) =
-    layer.prev_layer = layer_id
-func set_first_layer(group: var GroupObj, layer_id: Option[LayerId]) =
-    group.first_layer = layer_id
-func set_last_layer(group: var GroupObj, layer_id: Option[LayerId]) =
-    group.last_layer = layer_id
 
 func all_equal*[T](s: array[TILE_DATA_SIZE, T]): bool =
     let compared = s[0]

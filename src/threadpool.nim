@@ -129,7 +129,6 @@ proc `=destroy`(pool: var typeof(ThreadPool()[])) =
     if pool.shutdown:
         return
     pool.shutdown = true
-    var future = new_future()
     for worker in pool.workers:
         atomicStoreN(worker.running.addr, false, ATOMIC_SEQ_CST)
     for worker in pool.workers:

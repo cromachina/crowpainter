@@ -140,7 +140,7 @@ type
 
     App = ref object
         running = true
-        next_project_id = 0.ProjectId
+        next_project_id = 1.ProjectId
         next_viewport_id = 0.ViewportId
         projects = newOrderedTable[ProjectId, Project]()
         viewports = newOrderedTable[ViewportId, Viewport]()
@@ -259,6 +259,15 @@ const file_filters = @[
 
 const save_filters = file_filters.map(make_filter).join(",")
 const open_filters = fmt"{make_all_filter(file_filters)},{save_filters}"
+
+## HACK workaround for some bug where pushing an empty string
+## into another of zero length causes invalid memory.
+func copy_into_str(dst: var string, src: string) =
+    dst.setLen(0)
+    if src.len > 0:
+        dst.add(src)
+    else:
+        dst.add('\0')
 
 proc check_sdl(result: bool): void =
     if not result:
@@ -604,6 +613,8 @@ proc draw_viewport(app: App, viewport: Viewport) =
     let project = app.projects[viewport.project_id]
     igSetNextWindowSize(vec2(400, 400), ImGui_Cond_Once.ImGuiCond)
     if igBegin(fmt"{project.file_path}###{viewport.id.int}".cstring, viewport.is_open.addr, (ImGui_WindowFlags_None).ImGuiWindowFlags):
+        if igIsWindowFocused(ImGui_FocusedFlags_None.ImGuiFocusedFlags):
+            app.active_project = project
         let
             win_center = igGetWindowPos() + igGetWindowSize() * 0.5
             scale = get_zoom_factor(viewport.zoom_level)
@@ -933,12 +944,16 @@ proc set_theme(app: App) =
     of 2: igStyleColorsClassic(style)
     else: discard
 
+func get_new_canvas_name(app: App): string =
+    fmt"New Canvas {app.next_project_id.int}"
+
 proc draw_menu_bar(app: App) =
     if igBeginMainMenuBar():
         if igBeginMenu("File", true):
             var want_save_as = false
             if igMenuItem_Bool("New ...", nil, false, true):
                 app.new_canvas_dialog.show = true
+                copy_into_str(app.new_canvas_dialog.name, app.get_new_canvas_name())
             if igMenuItem_Bool("Open ...", nil, false, true):
                 var config = IGFD_FileDialog_Config_Get()
                 config.path = app.last_dir.cstring
@@ -1048,8 +1063,7 @@ proc new_app(): App =
     result.checker_sampler = create_checker_sampler()
     result.canvas_sampler = create_canvas_sampler()
     result.new_canvas_dialog.name = newStringOfCap(256)
-    result.new_canvas_dialog.name.setLen(0)
-    result.new_canvas_dialog.name.add("New Canvas")
+    copy_into_str(result.new_canvas_dialog.name, result.get_new_canvas_name())
     result.new_canvas_dialog.size = VectorI(x:2000, y:2000)
     result.new_canvas_dialog.background_color = [1.0, 1.0, 1.0]
     result.new_canvas_dialog.background_transparent = false

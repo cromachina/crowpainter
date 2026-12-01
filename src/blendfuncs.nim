@@ -124,7 +124,7 @@ func convert*(res: var ColorByteArray, data: ColorArray) =
     for i in 0 ..< data.len:
         convert(res[i], data[i])
 
-func threshold(val: int16): int16 =
+func threshold*(val: int16): int16 =
     return if val == 0: 0 else: range_max
 
 func clip(val: int32): int16 =
