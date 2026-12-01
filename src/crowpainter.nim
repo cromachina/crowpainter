@@ -134,7 +134,7 @@ type
     StatusInfo = object
         last_update: float
         usage_mem: int
-        free_mem: int
+        total_mem: int
         system_mem: VirtualMemory
         disk_usage: int
 
@@ -1020,12 +1020,12 @@ proc draw_status(app: App) =
             if app.status_info.last_update + 1.0 <= now:
                 app.status_info.last_update = now
                 app.status_info.usage_mem = getOccupiedSharedMem()
-                app.status_info.free_mem = getFreeSharedMem()
+                app.status_info.total_mem = getTotalMem()
                 app.status_info.system_mem = psutil.virtual_memory()
             let current_usage = app.status_info.usage_mem.float
             let total_mem = app.status_info.system_mem.total.float
             let usage_prop = current_usage / total_mem
-            let free_prop = app.status_info.free_mem.float / total_mem
+            let total_prop = app.status_info.total_mem.float / total_mem
             let sys_prop = (app.status_info.system_mem.used.float) / total_mem
             igText("Memory (Res)")
             same_line()
@@ -1039,15 +1039,15 @@ proc draw_status(app: App) =
             let rect_max = igGetItemRectMax()
             let bg_color = igGetStyleColorVec4(ImGui_Col_FrameBg.ImGuiCol)[]
             let usage_color = igGetStyleColorVec4(ImGui_Col_ButtonHovered.ImGuiCol)[]
-            let free_color = igGetStyleColorVec4(ImGui_Col_FrameBgActive.ImGuiCol)[]
+            let total_color = igGetStyleColorVec4(ImGui_Col_FrameBgActive.ImGuiCol)[]
             let sys_color = igGetStyleColorVec4(ImGui_Col_FrameBgHovered.ImGuiCol)[]
-            let sys_val = sys_prop - free_prop - usage_prop
+            let sys_val = sys_prop - total_prop
             drawlist.ImDrawList_AddRectFilled(rect_min, rect_max, to_color(bg_color), rounding, ImDrawFlags_None.ImDrawFlags)
-            drawlist.ImDrawList_AddRectFilled(rect_min, rect_max - vec2(size.x * (1 - (free_prop + usage_prop)), 0), to_color(free_color), rounding, ImDrawFlags_RoundCornersAll.ImDrawFlags)
+            drawlist.ImDrawList_AddRectFilled(rect_min, rect_max - vec2(size.x * (1 - total_prop), 0), to_color(total_color), rounding, ImDrawFlags_RoundCornersAll.ImDrawFlags)
             drawlist.ImDrawList_AddRectFilled(rect_min, rect_max - vec2(size.x * (1 - usage_prop), 0), to_color(usage_color), rounding, ImDrawFlags_RoundCornersAll.ImDrawFlags)
             drawlist.ImDrawList_AddRectFilled(rect_min + vec2(size.x * (1 - (sys_val)), 0), rect_max, to_color(sys_color), rounding, ImDrawFlags_RoundCornersAll.ImDrawFlags)
             igSetCursorScreenPos(start)
-            igText(fmt"{(usage_prop * 100).int}%% ({(free_prop * 100).int}%%)".cstring)
+            igText(fmt"{(usage_prop * 100).int}%% ({(total_prop * 100).int}%%)".cstring)
             igSetCursorScreenPos(start)
             igTextAligned(1.0, size.x, fmt"{(sys_val * 100).int}%%".cstring)
             igSetCursorScreenPos(start)
