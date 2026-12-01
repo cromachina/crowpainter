@@ -612,7 +612,8 @@ func get_zoom_factor(level: int): float =
 proc draw_viewport(app: App, viewport: Viewport) =
     let project = app.projects[viewport.project_id]
     igSetNextWindowSize(vec2(400, 400), ImGui_Cond_Once.ImGuiCond)
-    if igBegin(fmt"{project.file_path}###{viewport.id.int}".cstring, viewport.is_open.addr, (ImGui_WindowFlags_None).ImGuiWindowFlags):
+    let flags = if project.is_saved(): ImGui_WindowFlags_None else: ImGui_WindowFlags_UnsavedDocument
+    if igBegin(fmt"{project.file_path}###{viewport.id.int}".cstring, viewport.is_open.addr, flags.ImGuiWindowFlags):
         if igIsWindowFocused(ImGui_FocusedFlags_None.ImGuiFocusedFlags):
             app.active_project = project
         let
